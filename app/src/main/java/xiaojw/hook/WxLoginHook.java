@@ -59,6 +59,11 @@ public class WxLoginHook implements IXposedHookLoadPackage {
     // - a1=b2: 第167行 b2 b2Var = new b2(this)
     // - a7=f2: 第177行 f2 f2Var = new f2(this, b2Var)
     //
+    // 8.0.80 配置来源：反编译 Tinker 补丁 dex（classes7/classes13）的 JsApiLogin$LoginTask
+    // - j1=zp0.j1: 调用点 j1.e().g(cVar)，静态方法由 d 变为 e，故在版本条目覆盖
+    // - c=uo0.c: 8 参构造（与 8.0.76 的 cl0.c 同签名）
+    // - a1/a7 与 8.0.76 相同
+    //
     // 配置合并策略：先加载 common 公共配置，再用版本特定配置覆盖
     private String jsonString = """
         {
@@ -69,7 +74,8 @@ public class WxLoginHook implements IXposedHookLoadPackage {
             "8.0.71": {"j1": "tk0.j1", "c": "oj0.c", "a1": "plugin.appbrand.jsapi.auth.h2", "a7": "plugin.appbrand.jsapi.auth.l2"},
             "8.0.72": {"j1": "dl0.k1", "c": "yj0.c", "a1": "plugin.appbrand.jsapi.auth.h2", "a7": "plugin.appbrand.jsapi.auth.l2"},
             "8.0.74": {"j1": "gm0.j1", "c": "bl0.c", "a1": "plugin.appbrand.jsapi.auth.h2", "a7": "plugin.appbrand.jsapi.auth.l2"},
-            "8.0.76": {"j1": "hm0.j1", "c": "cl0.c", "a1": "plugin.appbrand.jsapi.auth.i2", "a7": "plugin.appbrand.jsapi.auth.m2"}
+            "8.0.76": {"j1": "hm0.j1", "c": "cl0.c", "a1": "plugin.appbrand.jsapi.auth.i2", "a7": "plugin.appbrand.jsapi.auth.m2"},
+            "8.0.80": {"j1": "zp0.j1", "c": "uo0.c", "a1": "plugin.appbrand.jsapi.auth.i2", "a7": "plugin.appbrand.jsapi.auth.m2", "j1_static_method": "e", "j1_instance_method": "g"}
         }""";
 
     private String j1 = "of0.j1";

@@ -8,13 +8,13 @@ WeChat Mini Program Login Hook Module (Xposed)
 - **Multi-Account Support** - Support WeChat multi-instance and system clone, auto port allocation
 - **Background Keep-Alive** - Foreground Service to boost process priority, avoid background network throttling
 - **Dual Mode Switching** - Performance mode (instant response) / Power saver mode (low power consumption)
-- **Version Compatibility** - Support WeChat 8.0.49 ~ 8.0.76
+- **Version Compatibility** - Support WeChat 8.0.49 ~ 8.0.80
 
 ## Requirements
 
 - Android 4.2+ (API 17+)
 - Xposed/LSPosed/EdXposed framework installed
-- WeChat version: 8.0.49 / 8.0.62 / 8.0.70 / 8.0.71 / 8.0.72 / 8.0.74 / 8.0.76
+- WeChat version: 8.0.49 / 8.0.62 / 8.0.70 / 8.0.71 / 8.0.72 / 8.0.74 / 8.0.76 / 8.0.80
 
 ## Installation
 
