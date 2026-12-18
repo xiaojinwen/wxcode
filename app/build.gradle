@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+// 发布签名用的密钥信息只从 local.properties / 环境变量读取，仓库内不出现任何密钥。
+// 未提供 WXCODE_KEYSTORE 时，release 保持不签名（与原有行为一致）。
+def keystorePath = project.findProperty('WXCODE_KEYSTORE') ?: System.getenv('WXCODE_KEYSTORE')
+
 android {
     namespace 'xiaojw.wxcode'
     compileSdk 34
@@ -14,10 +18,24 @@ android {
         versionName '2.2.0'
     }
 
+    signingConfigs {
+        release {
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword project.findProperty('WXCODE_KEYSTORE_PASSWORD') ?: System.getenv('WXCODE_KEYSTORE_PASSWORD')
+                keyAlias project.findProperty('WXCODE_KEY_ALIAS') ?: System.getenv('WXCODE_KEY_ALIAS')
+                keyPassword project.findProperty('WXCODE_KEY_PASSWORD') ?: System.getenv('WXCODE_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (keystorePath) {
+                signingConfig signingConfigs.release
+            }
         }
         debug {
             minifyEnabled false
