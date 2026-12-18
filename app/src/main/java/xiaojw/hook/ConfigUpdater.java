@@ -422,7 +422,8 @@ public final class ConfigUpdater {
             if (remoteItem == null) continue;
             JSONObject curItem = cur.optJSONObject(key);
             if (curItem == null) {
-                added.put(key);
+                // 新增版本连同完整字段一起返回，页面才能展示「新增了什么配置」
+                added.put(new JSONObject().put("version", key).put("fields", remoteItem));
                 continue;
             }
             JSONArray changes = fieldChanges(curItem, remoteItem);

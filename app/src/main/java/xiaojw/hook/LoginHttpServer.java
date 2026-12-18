@@ -357,7 +357,14 @@ public class LoginHttpServer extends NanoHTTPD {
     }
 
     private static NanoHTTPD.Response htmlResponse(String html) {
-        return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, NanoHTTPD.MIME_HTML, html);
+        NanoHTTPD.Response response =
+                NanoHTTPD.newFixedLengthResponse(Response.Status.OK, NanoHTTPD.MIME_HTML, html);
+        // 页面自带更新检测面板，必须每次都拿最新脚本：禁止浏览器缓存，
+        // 否则升级插件后容易看到旧页面（按钮缺失、逻辑过时）。
+        response.addHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+        response.addHeader("Pragma", "no-cache");
+        response.addHeader("Expires", "0");
+        return response;
     }
 
     /**
@@ -869,25 +876,39 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("  document.getElementById('uvProxy').value=(uvLast&&uvLast.customProxy)?uvLast.customProxy:'';");
         sb.append("}");
         sb.append("function uvDetailHtml(d){");
+        sb.append("  const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');");
+        sb.append("  const nameOf=a=>(typeof a==='string')?a:(a&&a.version)||'';");
         sb.append("  let h='';");
         sb.append("  if((d.added||[]).length){");
         sb.append("    h+='<div style=\"font-weight:bold;color:#2e7d32;margin-bottom:6px\">➕ 远端新增版本（'+d.added.length+'）</div>';");
-        sb.append("    h+='<div style=\"margin-bottom:12px\">'+d.added.map(v=>'<code style=\"background:#e8f5e9;padding:2px 6px;border-radius:4px;margin:2px\">'+v+'</code>').join(' ')+'</div>';");
+        sb.append("    d.added.forEach(a=>{");
+        sb.append("      const ver=nameOf(a), fields=(a&&a.fields)||null;");
+        sb.append("      h+='<div style=\"margin-bottom:10px\"><code style=\"font-weight:bold;background:#e8f5e9;padding:2px 6px;border-radius:4px\">'+esc(ver)+'</code>';");
+        sb.append("      if(fields){");
+        sb.append("        h+='<table style=\"margin-top:4px;font-size:13px\">';");
+        sb.append("        Object.keys(fields).forEach(k=>{");
+        sb.append("          h+='<tr><td style=\"padding:4px 8px;color:#607d8b;white-space:nowrap\">'+esc(k)+'</td>';");
+        sb.append("          h+='<td style=\"padding:4px 8px;font-family:monospace;color:#2e7d32;word-break:break-all\">'+esc(fields[k])+'</td></tr>';");
+        sb.append("        });");
+        sb.append("        h+='</table>';");
+        sb.append("      }");
+        sb.append("      h+='</div>';");
+        sb.append("    });");
         sb.append("  }");
         sb.append("  if((d.updated||[]).length){");
         sb.append("    h+='<div style=\"font-weight:bold;color:#ef6c00;margin-bottom:6px\">✏️ 已有版本字段变更（'+d.updated.length+'）</div>';");
         sb.append("    d.updated.forEach(u=>{");
-        sb.append("      h+='<div style=\"margin-bottom:10px\"><code style=\"font-weight:bold\">'+u.version+'</code><table style=\"margin-top:4px;font-size:13px\">';");
+        sb.append("      h+='<div style=\"margin-bottom:10px\"><code style=\"font-weight:bold\">'+esc(u.version)+'</code><table style=\"margin-top:4px;font-size:13px\">';");
         sb.append("      (u.changes||[]).forEach(c=>{");
-        sb.append("        h+='<tr><td style=\"padding:4px 8px;color:#607d8b\">'+c.field+'</td>';");
-        sb.append("        h+='<td style=\"padding:4px 8px\"><span style=\"color:#c62828;text-decoration:line-through\">'+(c.from||'（无）')+'</span> → <span style=\"color:#2e7d32;font-weight:bold\">'+(c.to||'（无）')+'</span></td></tr>';");
+        sb.append("        h+='<tr><td style=\"padding:4px 8px;color:#607d8b\">'+esc(c.field)+'</td>';");
+        sb.append("        h+='<td style=\"padding:4px 8px;word-break:break-all\"><span style=\"color:#c62828;text-decoration:line-through\">'+esc(c.from||'（无）')+'</span> → <span style=\"color:#2e7d32;font-weight:bold\">'+esc(c.to||'（无）')+'</span></td></tr>';");
         sb.append("      });");
         sb.append("      h+='</table></div>';");
         sb.append("    });");
         sb.append("  }");
         sb.append("  if((d.removed||[]).length){");
         sb.append("    h+='<div style=\"font-weight:bold;color:#c62828;margin:8px 0 6px\">➖ 远端已移除（本地仍保留，不会自动删除）</div>';");
-        sb.append("    h+='<div>'+d.removed.map(v=>'<code style=\"background:#ffebee;padding:2px 6px;border-radius:4px;margin:2px\">'+v+'</code>').join(' ')+'</div>';");
+        sb.append("    h+='<div>'+d.removed.map(v=>'<code style=\"background:#ffebee;padding:2px 6px;border-radius:4px;margin:2px\">'+esc(nameOf(v))+'</code>').join(' ')+'</div>';");
         sb.append("  }");
         sb.append("  return h||'<div style=\"color:#90a4ae\">没有可展示的差异</div>';");
         sb.append("}");
