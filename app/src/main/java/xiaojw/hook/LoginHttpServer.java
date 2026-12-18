@@ -258,7 +258,7 @@ public class LoginHttpServer extends NanoHTTPD {
         // 这些接口都要读写 SharedPreferences / 发通知，缺少 Context 时直接给出可读错误
         boolean isUpdateApi = uri.equals("/check_update") || uri.equals("/update_state")
                 || uri.equals("/apply_update") || uri.equals("/dismiss_update")
-                || uri.equals("/update_settings");
+                || uri.equals("/update_settings") || uri.equals("/do_update");
         if (isUpdateApi && ctx.appContext == null) {
             return jsonResponse(Response.Status.INTERNAL_ERROR,
                     buildJsonError(-500, "配置更新功能未初始化（Context 为空），请重启微信后重试"));
@@ -285,6 +285,33 @@ public class LoginHttpServer extends NanoHTTPD {
                         ConfigUpdater.state(ctx.appContext, ctx.methods.currentConfigJson()).toString());
             } catch (Throwable t) {
                 return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
+        // /do_update 接口：无需 JavaScript 的直达入口。
+        // 浏览器地址栏访问 /do_update 即自动检测并写入远端配置，返回可读结果页，
+        // 用于页面按钮被浏览器广告过滤拦截时作为兜底。
+        if (uri.equals("/do_update")) {
+            try {
+                String current = ctx.methods.currentConfigJson();
+                JSONObject chk = ConfigUpdater.check(ctx.appContext, current, true);
+                if (!chk.optBoolean("success", false)) {
+                    return htmlResponse(buildSimpleResultPage("更新失败", "检测失败：" + chk.optString("error", "未知错误"), false));
+                }
+                if (!chk.optBoolean("hasUpdate", false)) {
+                    return htmlResponse(buildSimpleResultPage("已是最新", "当前配置与远端一致，无需写入。", true));
+                }
+                JSONObject applied = ctx.methods.applyRemoteConfig();
+                if (applied.optBoolean("success", false)) {
+                    int added = chk.optJSONArray("added") != null ? chk.optJSONArray("added").length() : 0;
+                    int updated = chk.optJSONArray("updated") != null ? chk.optJSONArray("updated").length() : 0;
+                    return htmlResponse(buildSimpleResultPage("更新完成",
+                            "已写入远端配置：新增 " + added + " 个版本，变更 " + updated + " 个版本。请重启微信使配置生效。", true));
+                }
+                return htmlResponse(buildSimpleResultPage("更新失败",
+                        applied.optString("error", "写入失败"), false));
+            } catch (Throwable t) {
+                return htmlResponse(buildSimpleResultPage("更新失败", String.valueOf(t.getMessage()), false));
             }
         }
 
@@ -342,6 +369,24 @@ public class LoginHttpServer extends NanoHTTPD {
 
         // 首页HTML页面 — 使用缓存，仅在配置变更时重建
         return htmlResponse(getCachedHomePage());
+    }
+
+    /** 生成纯 HTML 的操作结果页（不依赖脚本），用于 /do_update 等直达入口。 */
+    private static String buildSimpleResultPage(String title, String message, boolean ok) {
+        StringBuilder h = new StringBuilder();
+        h.append("<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'>");
+        h.append("<meta name='viewport' content='width=device-width, initial-scale=1.0'>");
+        h.append("<title>wxcode 配置更新</title>");
+        h.append("<style>body{font-family:sans-serif;padding:24px;background:#f5f7fa;color:#2c3e50}");
+        h.append("h1{font-size:1.4em;border-bottom:3px solid #3498db;padding-bottom:8px}");
+        h.append("p{background:#fff;padding:14px;border-radius:8px;border-left:4px solid ");
+        h.append(ok ? "#27ae60" : "#e74c3c");
+        h.append(";line-height:1.7}a{color:#3498db}</style></head><body>");
+        h.append("<h1>").append(ok ? "✅ " : "⚠️ ").append(title).append("</h1>");
+        h.append("<p>").append(message).append("</p>");
+        h.append("<p><a href='/'>← 返回配置页</a></p>");
+        h.append("</body></html>");
+        return h.toString();
     }
 
     /** 安全读取查询参数（API 24 以下没有 Map.getOrDefault）。 */
@@ -740,6 +785,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("<button onclick='loadConfigToEditor()' style='padding:8px 16px;font-size:13px;cursor:pointer;background:#3498db;color:#fff;border:none;border-radius:6px'>📖 加载当前配置</button>");
         sb.append("<button onclick='saveFullConfig()' style='padding:8px 16px;font-size:13px;cursor:pointer;background:#27ae60;color:#fff;border:none;border-radius:6px'>💾 保存完整配置</button>");
         sb.append("<button onclick='resetConfig()' style='padding:8px 16px;font-size:13px;cursor:pointer;background:#e74c3c;color:#fff;border:none;border-radius:6px'>🔄 重置为默认</button>");
+        sb.append("<button onclick='applyUpdate()' style='padding:8px 16px;font-size:13px;cursor:pointer;background:#009688;color:#fff;border:none;border-radius:6px'>📥 写入远端配置</button>");
         sb.append("</div>");
         sb.append("<h3>➕ 快速新增单个版本</h3>");
         sb.append("<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;max-width:600px'>");
@@ -788,7 +834,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("</script>");
         sb.append("<div class='footer'>");
         sb.append("© {SERVER_YEAR} wxcode 插件 v").append(ServerContext.PLUGIN_VERSION)
-                .append(" (ui6) | 服务器时间：{SERVER_TIME}");
+                .append(" (ui7) | 服务器时间：{SERVER_TIME}");
         sb.append("</div>");
         sb.append("</div>");
         sb.append("</body>");
@@ -832,6 +878,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("按钮不显示或点击无反应？用文字链接：<a href='javascript:void(0)' onclick='applyUpdate()'");
         sb.append(" style='color:#27ae60;text-decoration:underline;font-weight:bold'>写入本地配置</a>");
         sb.append("　<a href='javascript:void(0)' onclick='toggleUpdateDetail()' style='color:#546e7a;text-decoration:underline'>查看/收起明细</a>");
+        sb.append("<div style='margin-top:6px;font-size:13px'>按钮被拦截时可用直达链接：<a href='/do_update' style='color:#009688;text-decoration:underline;font-weight:bold'>一键检测并写入</a></div>");
         sb.append("</div>");
         // 差异明细
         sb.append("<div id='updateDetail' style='display:none;margin-top:14px;border-top:1px dashed #cfd8dc;padding-top:12px'></div>");
@@ -947,18 +994,27 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("  else {box.style.display='none';document.getElementById('btnDetail').textContent='👁 查看更新内容';}");
         sb.append("}");
         sb.append("async function loadUpdateState(){");
-        sb.append("  try{const r=await fetch('/update_state');const d=await r.json();uvRender(d,true);}catch(e){}");
+        sb.append("  try{const r=await fetch('/update_state');const d=await r.json();uvRender(d,true);uvAskApply(d);}catch(e){}");
         sb.append("}");
         sb.append("async function checkUpdate(silent){");
         sb.append("  const btn=document.getElementById('btnCheck');");
         sb.append("  if(!silent){btn.disabled=true;btn.textContent='⏳ 检测中...';uvSetBadge('检测中','#fff8e1','#f57f17');}");
-        sb.append("  try{const r=await fetch('/check_update');const d=await r.json();uvRender(d,silent);}");
+        sb.append("  try{const r=await fetch('/check_update');const d=await r.json();uvRender(d,silent);if(!silent)uvAskApply(d);}");
         sb.append("  catch(e){uvSetBadge('检测失败','#ffebee','#c62828');document.getElementById('updateSummary').innerHTML='<div style=\"color:#c62828\">❌ 请求失败：'+e+'</div>';btn.disabled=false;btn.textContent='🔍 立即检测';}");
         sb.append("}");
-        sb.append("async function applyUpdate(){");
+        sb.append("function uvAskApply(d){");
+        sb.append("  if(!(d&&d.hasUpdate&&d.hasPending))return;");
+        sb.append("  const a=(d.added||[]).length,u=(d.updated||[]).length,r=(d.removed||[]).length;");
+        sb.append("  let msg='发现远端配置更新：新增 '+a+' 个版本，变更 '+u+' 个版本';");
+        sb.append("  if(r)msg+='，远端移除 '+r+' 个版本';");
+        sb.append("  msg+='。\\n\\n是否现在写入本地配置？\\n点「确定」立即写入（重启微信后生效）；点「取消」先查看更新内容。';");
+        sb.append("  if(confirm(msg)){applyUpdate(true);}");
+        sb.append("  else{const box=document.getElementById('updateDetail');if(box&&box.style.display==='none')toggleUpdateDetail();}");
+        sb.append("}");
+        sb.append("async function applyUpdate(skipConfirm){");
         sb.append("  const btn=document.getElementById('btnApply');");
         sb.append("  if(btn&&btn.getAttribute('aria-disabled')==='true'){alert('当前没有可应用的更新，请先点「立即检测」');return;}");
-        sb.append("  if(!confirm('将用远端配置覆盖对应版本的本地配置（未涉及的版本保持原样）。\\n更新后需重启微信生效，确定继续？'))return;");
+        sb.append("  if(!skipConfirm&&!confirm('将用远端配置覆盖对应版本的本地配置（未涉及的版本保持原样）。\\n更新后需重启微信生效，确定继续？'))return;");
         sb.append("  if(btn){btn.setAttribute('aria-disabled','true');btn.style.opacity='0.6';btn.textContent='⏳ 应用中...';}");
         sb.append("  try{const r=await fetch('/apply_update');const d=await r.json();");
         sb.append("    if(d.success){alert(d.msg||'更新完成');location.reload();}");
