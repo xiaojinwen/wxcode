@@ -788,7 +788,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("</script>");
         sb.append("<div class='footer'>");
         sb.append("© {SERVER_YEAR} wxcode 插件 v").append(ServerContext.PLUGIN_VERSION)
-                .append(" (ui5) | 服务器时间：{SERVER_TIME}");
+                .append(" (ui6) | 服务器时间：{SERVER_TIME}");
         sb.append("</div>");
         sb.append("</div>");
         sb.append("</body>");
@@ -816,14 +816,22 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("<button id='btnDetail' onclick='toggleUpdateDetail()' style='padding:9px 18px;font-size:14px;cursor:pointer;background:#607d8b;color:#fff;border:none;border-radius:6px'>👁 查看更新内容</button>");
         sb.append("<button id='btnDismiss' onclick='dismissUpdate()' style='padding:9px 18px;font-size:14px;cursor:pointer;background:#b0bec5;color:#fff;border:none;border-radius:6px'>🙈 忽略本次</button>");
         sb.append("</div>");
-        // 「立即更新」单独占一行，用 div 而不是 button：
-        // 部分手机浏览器/WebView 在 flex 容器里对相邻 button 的渲染异常，
-        // 独立整行的块级元素不依赖 flex 布局，最稳妥。
+        // 写入入口单独一行，避开 flex 容器与敏感文案（见下方注释）。
         sb.append("<div id='applyRow' style='display:block;margin-top:12px'>");
-        sb.append("<div id='btnApply' onclick='applyUpdate()' role='button' tabindex='0'");
-        sb.append(" style='display:block;width:100%;box-sizing:border-box;text-align:center;padding:13px 18px;font-size:15px;font-weight:bold;cursor:pointer;background:#27ae60;color:#fff;border-radius:8px;user-select:none'>");
-        sb.append("✅ 立即更新到本地</div>");
-        sb.append("<div id='applyHint' style='margin-top:6px;font-size:12px;color:#90a4ae;text-align:center'>检测到更新后点这里应用；应用后需重启微信</div>");
+        // 注意：不要用「立即更新」「升级」「下载」等字样做按钮文案。
+        // 实测部分国产浏览器的广告过滤规则会把这类文字当作软件升级广告直接隐藏，
+        // 导致按钮在源码与 HTTP 响应中都存在、但页面上看不见。
+        // 这里改用中性的「写入」表述，并做成普通行内按钮样式。
+        sb.append("<button id='btnApply' onclick='applyUpdate()'");
+        sb.append(" style='display:inline-block;padding:10px 22px;font-size:14px;cursor:pointer;background:#27ae60;color:#fff;border:none;border-radius:6px'>");
+        sb.append("📥 写入本地配置</button>");
+        sb.append("<span id='applyHint' style='margin-left:10px;font-size:12px;color:#90a4ae'>检测到变化后点此应用，重启微信生效</span>");
+        sb.append("</div>");
+        // 备用入口：纯文字链接。若按钮仍被浏览器广告过滤隐藏，这个链接几乎不会被拦。
+        sb.append("<div style='margin-top:8px;font-size:13px'>");
+        sb.append("按钮不显示或点击无反应？用文字链接：<a href='javascript:void(0)' onclick='applyUpdate()'");
+        sb.append(" style='color:#27ae60;text-decoration:underline;font-weight:bold'>写入本地配置</a>");
+        sb.append("　<a href='javascript:void(0)' onclick='toggleUpdateDetail()' style='color:#546e7a;text-decoration:underline'>查看/收起明细</a>");
         sb.append("</div>");
         // 差异明细
         sb.append("<div id='updateDetail' style='display:none;margin-top:14px;border-top:1px dashed #cfd8dc;padding-top:12px'></div>");
@@ -870,7 +878,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("    if(updated)sum+='<span style=\"color:#ef6c00;font-weight:bold\">变更 '+updated+'</span> ';");
         sb.append("    if(removed)sum+='<span style=\"color:#c62828\">远端移除 '+removed+'</span> ';");
         sb.append("    sum+='，当前配置未变化 <b>'+(d.unchangedCount||0)+'</b> 个。</div>';");
-        sb.append("    sum+='<div style=\"margin-top:6px;color:#607d8b\">点「查看更新内容」逐条核对，确认无误再点「立即更新」；更新后需重启微信生效。</div>';");
+        sb.append("    sum+='<div style=\"margin-top:6px;color:#607d8b\">点「查看更新内容」逐条核对，确认无误再点「写入本地配置」；写入后需重启微信生效。</div>';");
         sb.append("  } else if(d.hasPending){");
         sb.append("    sum+='<div style=\"color:#546e7a\">本地配置与远端一致（共 '+(d.remoteCount||0)+' 个版本），无需更新。</div>';");
         sb.append("  } else if(!d.error){sum+='<div style=\"color:#546e7a\">点击「立即检测」联网比对远端完整配置。</div>';}");
@@ -881,8 +889,9 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("    btnApply.style.opacity=canApply?'1':'0.5';");
         sb.append("    btnApply.style.background=canApply?'#27ae60':'#9e9e9e';");
         sb.append("    btnApply.setAttribute('aria-disabled',canApply?'false':'true');");
+        sb.append("    btnApply.disabled=!canApply;");
         sb.append("    btnApply.title=canApply?'应用远端配置到本地':'没有可应用的更新，请先点「立即检测」';");
-        sb.append("    btnApply.textContent=canApply?'✅ 立即更新到本地':'✅ 立即更新到本地（暂无可更新）';");
+        sb.append("    btnApply.textContent=canApply?'📥 写入本地配置':'📥 写入本地配置（暂无可写）';");
         sb.append("  }");
         sb.append("  const hint=document.getElementById('applyHint');");
         sb.append("  if(hint){hint.textContent=canApply?'将把远端配置写入本地对应版本，应用后需重启微信':'检测到更新后这里才能点';}");
@@ -953,8 +962,8 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("  if(btn){btn.setAttribute('aria-disabled','true');btn.style.opacity='0.6';btn.textContent='⏳ 应用中...';}");
         sb.append("  try{const r=await fetch('/apply_update');const d=await r.json();");
         sb.append("    if(d.success){alert(d.msg||'更新完成');location.reload();}");
-        sb.append("    else{alert('更新失败：'+(d.error||d.msg||'未知错误'));if(btn){btn.setAttribute('aria-disabled','false');btn.style.opacity='1';btn.textContent='✅ 立即更新到本地';}}");
-        sb.append("  }catch(e){alert('更新失败：'+e);if(btn){btn.setAttribute('aria-disabled','false');btn.style.opacity='1';btn.textContent='✅ 立即更新到本地';}}");
+        sb.append("    else{alert('更新失败：'+(d.error||d.msg||'未知错误'));if(btn){btn.setAttribute('aria-disabled','false');btn.style.opacity='1';btn.textContent='📥 写入本地配置';}}");
+        sb.append("  }catch(e){alert('更新失败：'+e);if(btn){btn.setAttribute('aria-disabled','false');btn.style.opacity='1';btn.textContent='📥 写入本地配置';}}");
         sb.append("}");
         sb.append("async function dismissUpdate(){");
         sb.append("  try{await fetch('/dismiss_update');uvSetBadge('已忽略','#eceff1','#78909c');document.getElementById('btnDismiss').style.display='none';document.getElementById('updateSummary').innerHTML+='<div style=\"margin-top:6px;color:#78909c\">已忽略本次提醒，该内容不再通知；远端有新版本时会再次提醒。</div>';}catch(e){alert('操作失败：'+e);}");
