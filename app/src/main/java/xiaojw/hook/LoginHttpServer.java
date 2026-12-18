@@ -787,7 +787,8 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("}");
         sb.append("</script>");
         sb.append("<div class='footer'>");
-        sb.append("© {SERVER_YEAR} wxcode 插件 | 服务器时间：{SERVER_TIME}");
+        sb.append("© {SERVER_YEAR} wxcode 插件 v").append(ServerContext.PLUGIN_VERSION)
+                .append(" (ui4) | 服务器时间：{SERVER_TIME}");
         sb.append("</div>");
         sb.append("</div>");
         sb.append("</body>");
@@ -808,12 +809,13 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("<span id='updateMeta' style='color:#78909c;font-size:13px'></span>");
         sb.append("</div>");
         sb.append("<div id='updateSummary' style='margin-top:12px;font-size:14px;color:#37474f'></div>");
-        // 按钮组
+        // 按钮组：默认全部可见，由脚本按检测结果禁用/启用。
+        // 不再用 display:none 隐藏——旧页面缓存或脚本异常都会让按钮凭空消失。
         sb.append("<div style='display:flex;gap:8px;margin-top:14px;flex-wrap:wrap'>");
         sb.append("<button id='btnCheck' onclick='checkUpdate(false)' style='padding:9px 18px;font-size:14px;cursor:pointer;background:#3498db;color:#fff;border:none;border-radius:6px'>🔍 立即检测</button>");
-        sb.append("<button id='btnDetail' onclick='toggleUpdateDetail()' style='display:none;padding:9px 18px;font-size:14px;cursor:pointer;background:#607d8b;color:#fff;border:none;border-radius:6px'>👁 查看更新内容</button>");
-        sb.append("<button id='btnApply' onclick='applyUpdate()' style='display:none;padding:9px 18px;font-size:14px;cursor:pointer;background:#27ae60;color:#fff;border:none;border-radius:6px'>✅ 立即更新</button>");
-        sb.append("<button id='btnDismiss' onclick='dismissUpdate()' style='display:none;padding:9px 18px;font-size:14px;cursor:pointer;background:#b0bec5;color:#fff;border:none;border-radius:6px'>🙈 忽略本次</button>");
+        sb.append("<button id='btnApply' onclick='applyUpdate()' style='padding:9px 18px;font-size:14px;cursor:pointer;background:#27ae60;color:#fff;border:none;border-radius:6px'>✅ 立即更新</button>");
+        sb.append("<button id='btnDetail' onclick='toggleUpdateDetail()' style='padding:9px 18px;font-size:14px;cursor:pointer;background:#607d8b;color:#fff;border:none;border-radius:6px'>👁 查看更新内容</button>");
+        sb.append("<button id='btnDismiss' onclick='dismissUpdate()' style='padding:9px 18px;font-size:14px;cursor:pointer;background:#b0bec5;color:#fff;border:none;border-radius:6px'>🙈 忽略本次</button>");
         sb.append("</div>");
         // 差异明细
         sb.append("<div id='updateDetail' style='display:none;margin-top:14px;border-top:1px dashed #cfd8dc;padding-top:12px'></div>");
@@ -865,10 +867,14 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("    sum+='<div style=\"color:#546e7a\">本地配置与远端一致（共 '+(d.remoteCount||0)+' 个版本），无需更新。</div>';");
         sb.append("  } else if(!d.error){sum+='<div style=\"color:#546e7a\">点击「立即检测」联网比对远端完整配置。</div>';}");
         sb.append("  document.getElementById('updateSummary').innerHTML=sum;");
-        sb.append("  document.getElementById('btnDetail').style.display=d.hasUpdate?'inline-block':'none';");
-        sb.append("  document.getElementById('btnApply').style.display=d.hasUpdate?'inline-block':'none';");
-        sb.append("  document.getElementById('btnDismiss').style.display=d.hasUpdate?'inline-block':'none';");
-        sb.append("  if(!d.hasUpdate){document.getElementById('updateDetail').style.display='none';}");
+        sb.append("  const canApply=!!(d.hasUpdate&&d.hasPending);");
+        sb.append("  const btnApply=document.getElementById('btnApply');");
+        sb.append("  btnApply.disabled=!canApply;");
+        sb.append("  btnApply.style.opacity=canApply?'1':'0.45';");
+        sb.append("  btnApply.title=canApply?'应用远端配置':'没有可应用的更新，请先点「立即检测」';");
+        sb.append("  const btnDismiss=document.getElementById('btnDismiss');");
+        sb.append("  if(btnDismiss){btnDismiss.disabled=!d.hasPending;btnDismiss.style.opacity=d.hasPending?'1':'0.45';}");
+        sb.append("  if(!d.hasUpdate){document.getElementById('updateDetail').style.display='none';document.getElementById('btnDetail').textContent='👁 查看更新内容';}");
         sb.append("  document.getElementById('btnCheck').disabled=false;");
         sb.append("  document.getElementById('btnCheck').textContent='🔍 立即检测';");
         sb.append("  if(uvLast&&typeof uvLast.autoEnabled==='boolean'){document.getElementById('uvAuto').checked=uvLast.autoEnabled;}");
