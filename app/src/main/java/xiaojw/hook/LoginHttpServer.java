@@ -253,8 +253,101 @@ public class LoginHttpServer extends NanoHTTPD {
             }
         }
 
+        // ========== 配置更新检测相关接口 ==========
+
+        // 这些接口都要读写 SharedPreferences / 发通知，缺少 Context 时直接给出可读错误
+        boolean isUpdateApi = uri.equals("/check_update") || uri.equals("/update_state")
+                || uri.equals("/apply_update") || uri.equals("/dismiss_update")
+                || uri.equals("/update_settings");
+        if (isUpdateApi && ctx.appContext == null) {
+            return jsonResponse(Response.Status.INTERNAL_ERROR,
+                    buildJsonError(-500, "配置更新功能未初始化（Context 为空），请重启微信后重试"));
+        }
+
+        // /check_update 接口：主动拉取远端完整配置并返回差异。
+        // auto=1 表示由后台自动检测调用（发现更新会发一次系统通知，同一内容不重复）；
+        // 省略或 auto=0 表示配置页手动检测，不弹通知。
+        if (uri.equals("/check_update")) {
+            try {
+                String autoStr = param(iHTTPSession, "auto");
+                boolean auto = "1".equals(autoStr) || "true".equalsIgnoreCase(autoStr);
+                JSONObject r = ConfigUpdater.check(ctx.appContext, ctx.methods.currentConfigJson(), !auto);
+                return jsonResponse(Response.Status.OK, r.toString());
+            } catch (Throwable t) {
+                return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
+        // /update_state 接口：读取上次检测结果（不发网络请求），配置页打开时调用
+        if (uri.equals("/update_state")) {
+            try {
+                return jsonResponse(Response.Status.OK,
+                        ConfigUpdater.state(ctx.appContext, ctx.methods.currentConfigJson()).toString());
+            } catch (Throwable t) {
+                return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
+        // /apply_update 接口：把已暂存的远端配置写入并持久化
+        if (uri.equals("/apply_update")) {
+            try {
+                if (!ConfigUpdater.hasPending(ctx.appContext)) {
+                    return jsonResponse(Response.Status.BAD_REQUEST, buildJsonError(-1, "没有待应用的配置，请先检测更新"));
+                }
+                return jsonResponse(Response.Status.OK, ctx.methods.applyRemoteConfig().toString());
+            } catch (Throwable t) {
+                return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
+        // /dismiss_update 接口：忽略本次提醒，之后同一份内容不再弹通知
+        if (uri.equals("/dismiss_update")) {
+            try {
+                ConfigUpdater.dismiss(ctx.appContext);
+                JSONObject r = new JSONObject();
+                r.put("success", true);
+                r.put("msg", "已忽略本次提醒，该版本内容不再通知");
+                return jsonResponse(Response.Status.OK, r.toString());
+            } catch (Throwable t) {
+                return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
+        // /update_settings 接口：自动检测开关、检测间隔、自定义代理
+        if (uri.equals("/update_settings")) {
+            try {
+                Boolean auto = null;
+                String autoStr = param(iHTTPSession, "auto");
+                if (!autoStr.isEmpty()) {
+                    auto = "1".equals(autoStr) || "true".equalsIgnoreCase(autoStr) || "on".equalsIgnoreCase(autoStr);
+                }
+                Integer interval = null;
+                String intervalStr = param(iHTTPSession, "interval");
+                if (!intervalStr.isEmpty()) {
+                    try {
+                        interval = Integer.parseInt(intervalStr.trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                String proxy = iHTTPSession.getParms().containsKey("proxy")
+                        ? param(iHTTPSession, "proxy") : null;
+                ConfigUpdater.saveSettings(ctx.appContext, auto, interval, proxy);
+                JSONObject r = ConfigUpdater.state(ctx.appContext, ctx.methods.currentConfigJson());
+                r.put("msg", "设置已保存");
+                return jsonResponse(Response.Status.OK, r.toString());
+            } catch (Throwable t) {
+                return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
         // 首页HTML页面 — 使用缓存，仅在配置变更时重建
         return htmlResponse(getCachedHomePage());
+    }
+
+    /** 安全读取查询参数（API 24 以下没有 Map.getOrDefault）。 */
+    private static String param(NanoHTTPD.IHTTPSession session, String key) {
+        String v = session.getParms().get(key);
+        return v == null ? "" : v;
     }
 
     // ========== 便捷响应方法 ==========
@@ -619,6 +712,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("</div>");
 
         sb.append("<h2>⚙️ 版本配置管理</h2>");
+        appendUpdateSection(sb);
         sb.append("<div style='background:#fff3e0;border-left:4px solid #ff9800;padding:12px 15px;border-radius:8px;margin:12px 0;font-size:0.92em;color:#5d4037'>");
         sb.append("<strong>💡 说明：</strong><br>");
         sb.append("您可以在此新增/修改微信版本的适配配置，保存后将持久化保存，类似保活模式的保存方式。<br>");
@@ -692,5 +786,150 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("</body>");
         sb.append("</html>");
         return sb.toString();
+    }
+
+    /**
+     * 生成「配置更新」区块：一键检测、查看更新内容、选择是否更新、
+     * 以及自动检测开关 / 间隔 / 自定义代理设置。
+     */
+    private void appendUpdateSection(StringBuilder sb) {
+        sb.append("<h2 id='update'>🔄 配置更新检测</h2>");
+        sb.append("<div id='updateBox' style='border:1px solid #e0e6ed;border-radius:10px;padding:16px;background:#fbfdff'>");
+        // 状态行
+        sb.append("<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'>");
+        sb.append("<span id='updateBadge' style='padding:4px 12px;border-radius:20px;font-size:13px;font-weight:bold;background:#eceff1;color:#607d8b'>未检测</span>");
+        sb.append("<span id='updateMeta' style='color:#78909c;font-size:13px'></span>");
+        sb.append("</div>");
+        sb.append("<div id='updateSummary' style='margin-top:12px;font-size:14px;color:#37474f'></div>");
+        // 按钮组
+        sb.append("<div style='display:flex;gap:8px;margin-top:14px;flex-wrap:wrap'>");
+        sb.append("<button id='btnCheck' onclick='checkUpdate(false)' style='padding:9px 18px;font-size:14px;cursor:pointer;background:#3498db;color:#fff;border:none;border-radius:6px'>🔍 立即检测</button>");
+        sb.append("<button id='btnDetail' onclick='toggleUpdateDetail()' style='display:none;padding:9px 18px;font-size:14px;cursor:pointer;background:#607d8b;color:#fff;border:none;border-radius:6px'>👁 查看更新内容</button>");
+        sb.append("<button id='btnApply' onclick='applyUpdate()' style='display:none;padding:9px 18px;font-size:14px;cursor:pointer;background:#27ae60;color:#fff;border:none;border-radius:6px'>✅ 立即更新</button>");
+        sb.append("<button id='btnDismiss' onclick='dismissUpdate()' style='display:none;padding:9px 18px;font-size:14px;cursor:pointer;background:#b0bec5;color:#fff;border:none;border-radius:6px'>🙈 忽略本次</button>");
+        sb.append("</div>");
+        // 差异明细
+        sb.append("<div id='updateDetail' style='display:none;margin-top:14px;border-top:1px dashed #cfd8dc;padding-top:12px'></div>");
+        // 设置区
+        sb.append("<div style='margin-top:16px;border-top:1px dashed #cfd8dc;padding-top:14px;font-size:13px;color:#37474f'>");
+        sb.append("<div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px'>");
+        sb.append("<label style='display:flex;align-items:center;gap:6px;cursor:pointer'>");
+        sb.append("<input type='checkbox' id='uvAuto' onchange='saveUpdateSettings()'> <span>微信启动后自动检测</span></label>");
+        sb.append("<span style='color:#90a4ae'>间隔</span>");
+        sb.append("<input type='number' id='uvInterval' min='1' max='168' value='6' onchange='saveUpdateSettings()' style='width:70px;padding:5px;border:1px solid #ddd;border-radius:6px'>");
+        sb.append("<span style='color:#90a4ae'>小时</span>");
+        sb.append("</div>");
+        sb.append("<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>");
+        sb.append("<span style='color:#90a4ae'>自定义代理</span>");
+        sb.append("<input type='text' id='uvProxy' placeholder='留空则自动使用内置加速节点' style='flex:1;min-width:200px;padding:6px 8px;border:1px solid #ddd;border-radius:6px;box-sizing:border-box'>");
+        sb.append("<button onclick='saveUpdateSettings()' style='padding:6px 14px;font-size:13px;cursor:pointer;background:#7c4dff;color:#fff;border:none;border-radius:6px'>保存</button>");
+        sb.append("<span id='uvSaved' style='color:#2e7d32;font-size:13px'></span>");
+        sb.append("</div>");
+        sb.append("<div style='margin-top:8px;color:#90a4ae;font-size:12px;line-height:1.7'>");
+        sb.append("直连失败会自动切换 <a href='").append(ConfigUpdater.PROXY_SOURCE_URL).append("' target='_blank'>github.akams.cn</a> 提供的加速节点；");
+        sb.append("同一份配置内容只提醒一次，远端出现新版本才会再次提醒。<br>");
+        sb.append("远端配置：<a href='").append(ConfigUpdater.REMOTE_CONFIG_URL).append("' target='_blank'>all_configs_domestic.json</a>");
+        sb.append("</div>");
+        sb.append("</div>");
+        sb.append("</div>");
+        // 脚本
+        sb.append("<script>");
+        sb.append("let uvLast=null;");
+        sb.append("function uvSetBadge(text,bg,fg){const b=document.getElementById('updateBadge');b.textContent=text;b.style.background=bg||'#eceff1';b.style.color=fg||'#607d8b';}");
+        sb.append("function uvFmtTime(t){return t?('上次检测：'+t):'尚未检测';}");
+        sb.append("function uvRender(d,quiet){");
+        sb.append("  uvLast=d;");
+        sb.append("  if(d.error&&!d.hasPending){uvSetBadge('检测失败','#ffebee','#c62828');}");
+        sb.append("  else if(d.hasUpdate){uvSetBadge('有更新','#e8f5e9','#2e7d32');}");
+        sb.append("  else if(d.hasPending){uvSetBadge('已是最新','#eceff1','#455a64');}");
+        sb.append("  else {uvSetBadge('未检测','#eceff1','#607d8b');}");
+        sb.append("  document.getElementById('updateMeta').textContent=uvFmtTime(d.checkedAt)+(d.channel?('　通道：'+(d.channel==='direct'?'直连':d.channel)):'');");
+        sb.append("  const added=(d.added||[]).length,updated=(d.updated||[]).length,removed=(d.removed||[]).length;");
+        sb.append("  let sum='';");
+        sb.append("  if(d.error){sum+='<div style=\"color:#c62828\">⚠️ '+d.error+'</div>';}");
+        sb.append("  if(d.hasUpdate){");
+        sb.append("    sum+='<div>远端共 <b>'+(d.remoteCount||0)+'</b> 个版本配置：';");
+        sb.append("    if(added)sum+='<span style=\"color:#2e7d32;font-weight:bold\">新增 '+added+'</span> ';");
+        sb.append("    if(updated)sum+='<span style=\"color:#ef6c00;font-weight:bold\">变更 '+updated+'</span> ';");
+        sb.append("    if(removed)sum+='<span style=\"color:#c62828\">远端移除 '+removed+'</span> ';");
+        sb.append("    sum+='，当前配置未变化 <b>'+(d.unchangedCount||0)+'</b> 个。</div>';");
+        sb.append("    sum+='<div style=\"margin-top:6px;color:#607d8b\">点「查看更新内容」逐条核对，确认无误再点「立即更新」；更新后需重启微信生效。</div>';");
+        sb.append("  } else if(d.hasPending){");
+        sb.append("    sum+='<div style=\"color:#546e7a\">本地配置与远端一致（共 '+(d.remoteCount||0)+' 个版本），无需更新。</div>';");
+        sb.append("  } else if(!d.error){sum+='<div style=\"color:#546e7a\">点击「立即检测」联网比对远端完整配置。</div>';}");
+        sb.append("  document.getElementById('updateSummary').innerHTML=sum;");
+        sb.append("  document.getElementById('btnDetail').style.display=d.hasUpdate?'inline-block':'none';");
+        sb.append("  document.getElementById('btnApply').style.display=d.hasUpdate?'inline-block':'none';");
+        sb.append("  document.getElementById('btnDismiss').style.display=d.hasUpdate?'inline-block':'none';");
+        sb.append("  if(!d.hasUpdate){document.getElementById('updateDetail').style.display='none';}");
+        sb.append("  document.getElementById('btnCheck').disabled=false;");
+        sb.append("  document.getElementById('btnCheck').textContent='🔍 立即检测';");
+        sb.append("  if(uvLast&&typeof uvLast.autoEnabled==='boolean'){document.getElementById('uvAuto').checked=uvLast.autoEnabled;}");
+        sb.append("  if(uvLast&&uvLast.intervalHours){document.getElementById('uvInterval').value=uvLast.intervalHours;}");
+        sb.append("  document.getElementById('uvProxy').value=(uvLast&&uvLast.customProxy)?uvLast.customProxy:'';");
+        sb.append("}");
+        sb.append("function uvDetailHtml(d){");
+        sb.append("  let h='';");
+        sb.append("  if((d.added||[]).length){");
+        sb.append("    h+='<div style=\"font-weight:bold;color:#2e7d32;margin-bottom:6px\">➕ 远端新增版本（'+d.added.length+'）</div>';");
+        sb.append("    h+='<div style=\"margin-bottom:12px\">'+d.added.map(v=>'<code style=\"background:#e8f5e9;padding:2px 6px;border-radius:4px;margin:2px\">'+v+'</code>').join(' ')+'</div>';");
+        sb.append("  }");
+        sb.append("  if((d.updated||[]).length){");
+        sb.append("    h+='<div style=\"font-weight:bold;color:#ef6c00;margin-bottom:6px\">✏️ 已有版本字段变更（'+d.updated.length+'）</div>';");
+        sb.append("    d.updated.forEach(u=>{");
+        sb.append("      h+='<div style=\"margin-bottom:10px\"><code style=\"font-weight:bold\">'+u.version+'</code><table style=\"margin-top:4px;font-size:13px\">';");
+        sb.append("      (u.changes||[]).forEach(c=>{");
+        sb.append("        h+='<tr><td style=\"padding:4px 8px;color:#607d8b\">'+c.field+'</td>';");
+        sb.append("        h+='<td style=\"padding:4px 8px\"><span style=\"color:#c62828;text-decoration:line-through\">'+(c.from||'（无）')+'</span> → <span style=\"color:#2e7d32;font-weight:bold\">'+(c.to||'（无）')+'</span></td></tr>';");
+        sb.append("      });");
+        sb.append("      h+='</table></div>';");
+        sb.append("    });");
+        sb.append("  }");
+        sb.append("  if((d.removed||[]).length){");
+        sb.append("    h+='<div style=\"font-weight:bold;color:#c62828;margin:8px 0 6px\">➖ 远端已移除（本地仍保留，不会自动删除）</div>';");
+        sb.append("    h+='<div>'+d.removed.map(v=>'<code style=\"background:#ffebee;padding:2px 6px;border-radius:4px;margin:2px\">'+v+'</code>').join(' ')+'</div>';");
+        sb.append("  }");
+        sb.append("  return h||'<div style=\"color:#90a4ae\">没有可展示的差异</div>';");
+        sb.append("}");
+        sb.append("function toggleUpdateDetail(){");
+        sb.append("  const box=document.getElementById('updateDetail');");
+        sb.append("  if(box.style.display==='none'){box.innerHTML=uvDetailHtml(uvLast||{});box.style.display='block';document.getElementById('btnDetail').textContent='🙈 收起更新内容';}");
+        sb.append("  else {box.style.display='none';document.getElementById('btnDetail').textContent='👁 查看更新内容';}");
+        sb.append("}");
+        sb.append("async function loadUpdateState(){");
+        sb.append("  try{const r=await fetch('/update_state');const d=await r.json();uvRender(d,true);}catch(e){}");
+        sb.append("}");
+        sb.append("async function checkUpdate(silent){");
+        sb.append("  const btn=document.getElementById('btnCheck');");
+        sb.append("  if(!silent){btn.disabled=true;btn.textContent='⏳ 检测中...';uvSetBadge('检测中','#fff8e1','#f57f17');}");
+        sb.append("  try{const r=await fetch('/check_update');const d=await r.json();uvRender(d,silent);}");
+        sb.append("  catch(e){uvSetBadge('检测失败','#ffebee','#c62828');document.getElementById('updateSummary').innerHTML='<div style=\"color:#c62828\">❌ 请求失败：'+e+'</div>';btn.disabled=false;btn.textContent='🔍 立即检测';}");
+        sb.append("}");
+        sb.append("async function applyUpdate(){");
+        sb.append("  if(!confirm('将用远端配置覆盖对应版本的本地配置（未涉及的版本保持原样）。\\n更新后需重启微信生效，确定继续？'))return;");
+        sb.append("  const btn=document.getElementById('btnApply');btn.disabled=true;btn.textContent='⏳ 应用中...';");
+        sb.append("  try{const r=await fetch('/apply_update');const d=await r.json();");
+        sb.append("    if(d.success){alert(d.msg||'更新完成');location.reload();}else{alert('更新失败：'+(d.error||d.msg||'未知错误'));btn.disabled=false;btn.textContent='✅ 立即更新';}");
+        sb.append("  }catch(e){alert('更新失败：'+e);btn.disabled=false;btn.textContent='✅ 立即更新';}");
+        sb.append("}");
+        sb.append("async function dismissUpdate(){");
+        sb.append("  try{await fetch('/dismiss_update');uvSetBadge('已忽略','#eceff1','#78909c');document.getElementById('btnDismiss').style.display='none';document.getElementById('updateSummary').innerHTML+='<div style=\"margin-top:6px;color:#78909c\">已忽略本次提醒，该内容不再通知；远端有新版本时会再次提醒。</div>';}catch(e){alert('操作失败：'+e);}");
+        sb.append("}");
+        sb.append("async function saveUpdateSettings(){");
+        sb.append("  const auto=document.getElementById('uvAuto').checked?1:0;");
+        sb.append("  const iv=document.getElementById('uvInterval').value||6;");
+        sb.append("  const px=document.getElementById('uvProxy').value||'';");
+        sb.append("  const tip=document.getElementById('uvSaved');");
+        sb.append("  try{const r=await fetch('/update_settings?auto='+auto+'&interval='+encodeURIComponent(iv)+'&proxy='+encodeURIComponent(px));const d=await r.json();");
+        sb.append("    if(d.error){alert('保存失败：'+d.error);return;}");
+        sb.append("    if(uvLast){uvLast.autoEnabled=d.autoEnabled;uvLast.intervalHours=d.intervalHours;uvLast.customProxy=d.customProxy;}");
+        sb.append("    document.getElementById('uvAuto').checked=!!d.autoEnabled;");
+        sb.append("    document.getElementById('uvInterval').value=d.intervalHours||6;");
+        sb.append("    document.getElementById('uvProxy').value=d.customProxy||'';");
+        sb.append("    if(tip){tip.textContent='✅ 已保存';setTimeout(()=>{tip.textContent='';},2000);}");
+        sb.append("  }catch(e){alert('保存失败：'+e);}");
+        sb.append("}");
+        sb.append("loadUpdateState();");
+        sb.append("</script>");
     }
 }

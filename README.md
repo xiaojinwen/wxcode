@@ -9,6 +9,7 @@
 - **后台保活** - 前台 Service 提升进程优先级，避免后台网络限流
 - **双模式切换** - 性能模式（即时响应）/ 省电模式（低功耗）
 - **版本适配** - 支持微信 8.0.49 ~ 8.0.76 多个版本
+- **配置更新检测** - 自动比对远端完整配置，只在远端有新版本时提醒一次，可在页面上逐条核对后一键更新
 
 ## 环境要求
 
@@ -42,6 +43,27 @@
 | `/whoami` | 返回当前实例信息 | `/whoami` |
 | `/instances` | 返回所有已启动实例 | `/instances` |
 | `/config` | 查看/切换保活模式 | `/config?mode=power_saver` |
+| `/check_update` | 拉取远端配置并返回差异 | `/check_update` |
+| `/update_state` | 读取上次检测结果（不联网） | `/update_state` |
+| `/apply_update` | 把检测到的远端配置写入并持久化 | `/apply_update` |
+| `/dismiss_update` | 忽略本次提醒 | `/dismiss_update` |
+| `/update_settings` | 自动检测开关/间隔/自定义代理 | `/update_settings?auto=1&interval=6` |
+
+### 配置更新检测
+
+插件会把内置配置与远端完整配置定期比对：
+
+```
+https://raw.githubusercontent.com/xiaojinwen/wxcode-hook-config/refs/heads/master/config/all_configs_domestic.json
+```
+
+- **自动检测**：微信启动 20 秒后检查一次，默认 6 小时间隔（可关、可改）。
+- **只提醒一次**：以「远端配置内容摘要」去重，同一份内容只弹一次通知；远端出现新版本才会再次提醒。
+- **手动检测**：配置页 `/#update` 有「立即检测」按钮，随时可主动比对。
+- **先看后更新**：点「查看更新内容」逐条展示新增版本、字段变更（旧值→新值）和远端已移除项，确认后再点「立即更新」。
+- **代理加速**：直连失败时自动切换到 [github.akams.cn](https://github.akams.cn/) 列出的加速节点（内置 12 个，可在页面填写自定义代理）。
+
+更新写的是「用户自定义配置」，内置默认配置不受影响；更新后需重启微信生效。
 
 ### 保活模式
 
@@ -66,10 +88,12 @@ User ID > 100: 端口 = 8200 + (User ID % 100)
 ├── app/src/main/
 │   ├── assets/xposed_init          # Xposed 入口类声明
 │   └── java/xiaojw/hook/
-│       └── WxLoginHook.java        # 核心 Hook 逻辑
-│           ├── HTTP Server         # NanoHTTPD 嵌入式服务
-│           ├── KeepAliveService    # 前台保活 Service
-│           └── Login Hook          # 微信登录 Hook
+│       ├── WxLoginHook.java        # 核心 Hook 逻辑
+│       │   ├── HTTP Server         # NanoHTTPD 嵌入式服务
+│       │   ├── KeepAliveService    # 前台保活 Service
+│       │   └── Login Hook          # 微信登录 Hook
+│       ├── LoginHttpServer.java    # HTTP 路由与配置页
+│       └── ConfigUpdater.java      # 远端配置更新检测（多代理兜底 + 差异比对）
 └── libs/api-82.jar                 # Xposed API
 ```
 
@@ -90,6 +114,12 @@ A: 确保所有分身实例都已勾选模块作用域，访问 `/instances` 接
 
 **Q: 如何查看当前端口？**
 A: 访问 `http://127.0.0.1:8088/whoami` 查看当前实例信息。
+
+**Q: 页面提示「所有通道均不可用」？**
+A: 说明直连和内置加速节点都拉不到配置。可在配置页「自定义代理」里填一个可用前缀（如 `https://ghproxy.net`），或检查微信的网络权限。
+
+**Q: 为什么更新后还提示有更新？**
+A: 正常情况下不会——比对只统计「新增版本」和「字段变更」，远端删掉的版本不计入更新。如果仍提示，点「立即检测」看差异明细，通常是远端确实又更新了。
 
 ## 免责声明
 

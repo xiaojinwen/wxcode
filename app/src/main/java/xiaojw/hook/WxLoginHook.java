@@ -453,6 +453,7 @@ public class WxLoginHook implements IXposedHookLoadPackage {
                 appContext = context;
                 currentUserId = getUserId();
                 httpPort = calculatePort(currentUserId);
+                ServerContext.lastKnownPort = httpPort;
                 // 检查端口是否已被占用（防止多进程重复初始化）
                 if (isPortInUse(httpPort)) {
                     XposedBridge.log(TAG + " 端口 " + httpPort + " 已被占用，跳过初始化");
@@ -505,6 +506,8 @@ public class WxLoginHook implements IXposedHookLoadPackage {
                         XposedBridge.log(TAG + " 当前即主端口(8088)，负责汇总所有实例");
                     }
                     startKeepAlive();
+                    // 启动后异步做一次远端配置检查（有节流，内容未变不会重复提醒）
+                    scheduleConfigUpdateCheck();
                 } catch (IOException e) {
                     XposedBridge.log(TAG + " HTTP服务启动失败:" + e.getMessage());
                 }
@@ -729,6 +732,7 @@ public class WxLoginHook implements IXposedHookLoadPackage {
      */
     private ServerContext buildServerContext() {
         ServerContext ctx = new ServerContext();
+        ctx.appContext = appContext;
         ctx.currentPackageName = currentPackageName;
         ctx.currentUserId = currentUserId;
         ctx.httpPort = httpPort;
@@ -777,6 +781,14 @@ public class WxLoginHook implements IXposedHookLoadPackage {
             public String shortenClass(String s, String prefix) {
                 return WxLoginHook.this.shortenClass(s, prefix);
             }
+            @Override
+            public JSONObject applyRemoteConfig() {
+                return WxLoginHook.this.applyRemoteConfig();
+            }
+            @Override
+            public String currentConfigJson() {
+                return WxLoginHook.this.jsonString;
+            }
         };
         return ctx;
     }
@@ -793,5 +805,74 @@ public class WxLoginHook implements IXposedHookLoadPackage {
             httpServer.getServerContext().jsonString = jsonString;
             httpServer.getServerContext().configGeneration++;
         }
+    }
+
+    /**
+     * 拉取远端完整配置并应用（只在用户确认后调用）。
+     *
+     * @return 结果 JSON：success/hasUpdate/applied 等
+     */
+    private JSONObject applyRemoteConfig() {
+        JSONObject result = new JSONObject();
+        try {
+            String pending = ConfigUpdater.pendingConfig(appContext);
+            if (pending == null || pending.isEmpty()) {
+                result.put("success", false);
+                result.put("error", "没有待应用的配置，请先检测更新");
+                return result;
+            }
+            JSONObject remote = new JSONObject(pending);
+            // 与当前配置比对，仅供页面展示「这次应用了什么」
+            JSONObject diff = ConfigUpdater.diff(new JSONObject(jsonString), remote);
+            saveConfig(pending);
+            ConfigUpdater.markApplied(appContext);
+            result.put("success", true);
+            result.put("applied", true);
+            result.put("msg", "远端配置已写入，重启微信后生效");
+            result.put("added", diff.optJSONArray("added"));
+            result.put("updated", diff.optJSONArray("updated"));
+            result.put("removed", diff.optJSONArray("removed"));
+            XposedBridge.log(TAG + " 已应用远端配置 新增=" + diff.optJSONArray("added")
+                    + " 变更=" + diff.optJSONArray("updated"));
+        } catch (Throwable t) {
+            String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+            XposedBridge.log(TAG + " 应用远端配置失败: " + msg);
+            try {
+                result.put("success", false);
+                result.put("error", msg);
+            } catch (Exception ignored) {
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 启动后异步检测远端配置。延迟 20s 执行，避开微信启动高峰；
+     * 是否真的发请求由 ConfigUpdater 的节流逻辑决定。
+     */
+    private void scheduleConfigUpdateCheck() {
+        try {
+            if (!ConfigUpdater.shouldAutoCheckNow(appContext)) {
+                XposedBridge.log(TAG + " 未到自动检测间隔，跳过远端配置检查");
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        new Thread(() -> {
+            try {
+                Thread.sleep(20000);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            try {
+                JSONObject r = ConfigUpdater.check(appContext, jsonString, true);
+                XposedBridge.log(TAG + " 启动自动检测结果: " + r.optBoolean("success")
+                        + " hasUpdate=" + r.optBoolean("hasUpdate")
+                        + " notified=" + r.optBoolean("notified")
+                        + (r.has("error") ? " err=" + r.optString("error") : ""));
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + " 启动自动检测异常: " + t.getClass().getSimpleName() + " " + t.getMessage());
+            }
+        }, "wxcode_config_update").start();
     }
 }

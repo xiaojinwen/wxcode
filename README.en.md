@@ -9,6 +9,7 @@ WeChat Mini Program Login Hook Module (Xposed)
 - **Background Keep-Alive** - Foreground Service to boost process priority, avoid background network throttling
 - **Dual Mode Switching** - Performance mode (instant response) / Power saver mode (low power consumption)
 - **Version Compatibility** - Support WeChat 8.0.49 ~ 8.0.76
+- **Config Update Check** - Compares against the remote full config, notifies only once when new versions appear, and lets you review the diff before applying
 
 ## Requirements
 
@@ -42,6 +43,27 @@ Visit `http://127.0.0.1:8088` in browser to view instance info and version compa
 | `/whoami` | Return current instance info | `/whoami` |
 | `/instances` | Return all running instances | `/instances` |
 | `/config` | View/switch keep-alive mode | `/config?mode=power_saver` |
+| `/check_update` | Fetch remote config and return the diff | `/check_update` |
+| `/update_state` | Read the last check result (no network) | `/update_state` |
+| `/apply_update` | Persist the fetched remote config | `/apply_update` |
+| `/dismiss_update` | Dismiss the current reminder | `/dismiss_update` |
+| `/update_settings` | Auto-check toggle / interval / custom proxy | `/update_settings?auto=1&interval=6` |
+
+### Config Update Check
+
+The module periodically compares its built-in config with the remote full config:
+
+```
+https://raw.githubusercontent.com/xiaojinwen/wxcode-hook-config/refs/heads/master/config/all_configs_domestic.json
+```
+
+- **Auto check**: 20 seconds after WeChat starts, every 6 hours by default (toggle and interval are configurable).
+- **Notify once only**: de-duplicated by the remote config content digest, so one content change raises at most one notification; a newer remote config notifies again.
+- **Manual check**: the config page at `/#update` has a "Check now" button.
+- **Review first**: "View update details" lists added versions, changed fields (old to new) and versions removed upstream; apply only after confirming.
+- **Proxy fallback**: if direct access fails it rotates through the mirrors listed on [github.akams.cn](https://github.akams.cn/) (12 built-in, plus an optional custom proxy field).
+
+Updates are written as the user config layer, so the built-in defaults stay intact. Restart WeChat for changes to take effect.
 
 ### Keep-Alive Modes
 
@@ -66,10 +88,12 @@ User ID > 100: Port = 8200 + (User ID % 100)
 ├── app/src/main/
 │   ├── assets/xposed_init          # Xposed entry class declaration
 │   └── java/xiaojw/hook/
-│       └── WxLoginHook.java        # Core hook logic
-│           ├── HTTP Server         # NanoHTTPD embedded server
-│           ├── KeepAliveService    # Foreground keep-alive service
-│           └── Login Hook          # WeChat login hook
+│       ├── WxLoginHook.java        # Core hook logic
+│       │   ├── HTTP Server         # NanoHTTPD embedded server
+│       │   ├── KeepAliveService    # Foreground keep-alive service
+│       │   └── Login Hook          # WeChat login hook
+│       ├── LoginHttpServer.java    # HTTP routes and config page
+│       └── ConfigUpdater.java      # Remote config update check (proxy fallback + diff)
 └── libs/api-82.jar                 # Xposed API
 ```
 
@@ -90,6 +114,12 @@ A: Make sure all clone instances have the module enabled in scope, visit `/insta
 
 **Q: How to check current port?**
 A: Visit `http://127.0.0.1:8088/whoami` to view current instance info.
+
+**Q: The page says all channels are unavailable?**
+A: Neither direct access nor the built-in mirrors could reach the config. Set a working prefix (e.g. `https://ghproxy.net`) in the custom proxy field, or check WeChat's network permission.
+
+**Q: Why does it still report an update after applying one?**
+A: It normally won't - only added versions and changed fields count as updates, while versions removed upstream do not. If it still reports one, open "View update details": the remote config usually changed again.
 
 ## Disclaimer
 

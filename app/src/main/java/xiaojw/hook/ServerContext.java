@@ -1,5 +1,7 @@
 package xiaojw.hook;
 
+import android.content.Context;
+
 import org.json.JSONArray;
 
 /**
@@ -17,10 +19,16 @@ public class ServerContext {
     public static final String SP_KEY_VERSION_CONFIG = "version_config";
     public static final String SP_KEY_POWER_SAVER_MODE = "power_saver_mode";
 
+    /** 最近一次启动时的监听端口，供后台/通知点击拼出本机配置页地址。 */
+    public static volatile int lastKnownPort = 0;
+
     // ========== 静态常量 ==========
 
     public static final String COMMON_PACKAGE = "com.tencent.mm";
     public static final int MASTER_PORT = 8088;
+
+    /** 插件版本号，与 app/build.gradle 的 versionName 保持一致。 */
+    public static final String PLUGIN_VERSION = "2.2.0";
 
     /**
      * 默认 AppID，拆分为多个片段后运行时拼接，避免源码中出现明文。
@@ -39,6 +47,8 @@ public class ServerContext {
 
     // ========== 实例数据字段 ==========
 
+    /** 微信 Application 上下文，供配置更新检测读写 SharedPreferences / 发通知。 */
+    public Context appContext;
     public String currentPackageName;
     public int currentUserId;
     public int httpPort;
@@ -72,5 +82,9 @@ public class ServerContext {
         void resetConfig();
         String longestCommonPrefix(java.util.List<String> strs);
         String shortenClass(String s, String prefix);
+        /** 应用已暂存的远端配置，返回结果 JSON。 */
+        org.json.JSONObject applyRemoteConfig();
+        /** 当前生效配置原文（用于与远端比对）。 */
+        String currentConfigJson();
     }
 }
