@@ -121,6 +121,23 @@ A: Neither direct access nor the built-in mirrors could reach the config. Set a 
 **Q: Why does it still report an update after applying one?**
 A: It normally won't - only added versions and changed fields count as updates, while versions removed upstream do not. If it still reports one, open "View update details": the remote config usually changed again.
 
+## Donate
+
+If this project helps you, you are welcome to buy the developer a coffee (completely voluntary):
+
+<table>
+<tr>
+<td align="center">
+<img src="docs/donate/zfb.jpg" width="220" alt="Alipay QR code"><br>
+Alipay
+</td>
+<td align="center">
+<img src="docs/donate/wx.png" width="220" alt="WeChat Pay QR code"><br>
+WeChat Pay
+</td>
+</tr>
+</table>
+
 ## Disclaimer
 
 This project is for educational and research purposes only. By using this project, you agree to the following terms:
