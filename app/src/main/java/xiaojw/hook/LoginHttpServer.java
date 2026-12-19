@@ -258,7 +258,7 @@ public class LoginHttpServer extends NanoHTTPD {
         // 这些接口都要读写 SharedPreferences / 发通知，缺少 Context 时直接给出可读错误
         boolean isUpdateApi = uri.equals("/check_update") || uri.equals("/update_state")
                 || uri.equals("/apply_update") || uri.equals("/dismiss_update")
-                || uri.equals("/update_settings") || uri.equals("/do_update") || uri.equals("/prompt_seen");
+                || uri.equals("/update_settings") || uri.equals("/do_update") || uri.equals("/prompt_seen") || uri.equals("/test_notify");
         if (isUpdateApi && ctx.appContext == null) {
             return jsonResponse(Response.Status.INTERNAL_ERROR,
                     buildJsonError(-500, "配置更新功能未初始化（Context 为空），请重启微信后重试"));
@@ -322,6 +322,19 @@ public class LoginHttpServer extends NanoHTTPD {
                     return jsonResponse(Response.Status.BAD_REQUEST, buildJsonError(-1, "没有待应用的配置，请先检测更新"));
                 }
                 return jsonResponse(Response.Status.OK, ctx.methods.applyRemoteConfig().toString());
+            } catch (Throwable t) {
+                return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
+        // /test_notify 接口：发一条测试系统通知，验证通知权限/渠道是否可用
+        if (uri.equals("/test_notify")) {
+            try {
+                boolean ok = ConfigUpdater.postTestNotification(ctx.appContext);
+                JSONObject r = new JSONObject();
+                r.put("success", ok);
+                r.put("msg", ok ? "测试通知已发送，请下拉通知栏查看" : "发送失败：请检查微信通知权限");
+                return jsonResponse(Response.Status.OK, r.toString());
             } catch (Throwable t) {
                 return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
             }
@@ -920,6 +933,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("</div>");
         sb.append("<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px'>");
         sb.append("<button onclick='saveUpdateSettings()' style='padding:6px 14px;font-size:13px;cursor:pointer;background:#7c4dff;color:#fff;border:none;border-radius:6px'>保存设置</button>");
+        sb.append("<button onclick='testNotify()' style='padding:6px 14px;font-size:13px;cursor:pointer;background:#ff9800;color:#fff;border:none;border-radius:6px'>🔔 发送测试通知</button>");
         sb.append("<span id='uvSaved' style='color:#2e7d32;font-size:13px'></span>");
         sb.append("</div>");
         sb.append("<div style='margin-top:8px;color:#90a4ae;font-size:12px;line-height:1.7'>");
@@ -1076,6 +1090,10 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("}");
         sb.append("async function dismissUpdate(){");
         sb.append("  try{await fetch('/dismiss_update');uvSetBadge('已忽略','#eceff1','#78909c');document.getElementById('btnDismiss').style.display='none';document.getElementById('updateSummary').innerHTML+='<div style=\"margin-top:6px;color:#78909c\">已忽略本次提醒，该内容不再通知；远端有新版本时会再次提醒。</div>';}catch(e){alert('操作失败：'+e);}");
+        sb.append("}");
+        sb.append("async function testNotify(){");
+        sb.append("  try{const r=await fetch('/test_notify');const d=await r.json();alert(d.msg||(d.success?'已发送':'发送失败'));}");
+        sb.append("  catch(e){alert('请求失败：'+e);}");
         sb.append("}");
         sb.append("async function saveUpdateSettings(){");
         sb.append("  const auto=document.getElementById('uvAuto').checked?1:0;");

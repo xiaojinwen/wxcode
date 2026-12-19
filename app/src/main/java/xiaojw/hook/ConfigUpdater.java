@@ -601,13 +601,32 @@ public final class ConfigUpdater {
     }
 
     /**
-     * 发送系统通知（在微信进程内投递，通知卡片归属微信）。
-     * 失败（通知权限被关等）时静默返回 false，配置页仍有横幅提示。
+     * 发送一条测试通知，用于验证系统通知权限/渠道是否可用。
+     * 使用与真实更新提醒相同的通知渠道和样式，但标题明确标注“测试”。
      */
-    private static boolean postNotification(Context ctx, int added, int updated, int removed) {
+    public static boolean postTestNotification(Context ctx) {
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return false;
+            Notification.Builder builder = buildNotification(ctx, "wxcode 测试通知",
+                    "如果你看到这条通知，说明配置更新提醒可以正常送达 · 点按打开配置页");
+            if (builder == null) return false;
+            nm.notify(NOTIFICATION_ID + 1, builder.build());
+            XposedBridge.log(TAG + " 测试通知已发送");
+            return true;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " 测试通知发送失败: " + t.getClass().getSimpleName() + " " + t.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 构建通知对象（含渠道创建、图标、点击跳转），真实提醒与测试通知共用。
+     */
+    private static Notification.Builder buildNotification(Context ctx, String title, String content) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return null;
             Notification.Builder builder;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel channel = new NotificationChannel(CHANNEL_ID, CHANNEL_NAME,
@@ -619,13 +638,8 @@ public final class ConfigUpdater {
                 builder = new Notification.Builder(ctx);
             }
             builder.setSmallIcon(android.R.drawable.stat_notify_sync);
-            builder.setContentTitle("wxcode 配置有更新");
-            StringBuilder text = new StringBuilder();
-            if (added > 0) text.append("新增 ").append(added).append(" 个版本 ");
-            if (updated > 0) text.append("变更 ").append(updated).append(" 项 ");
-            if (removed > 0) text.append("远端移除 ").append(removed).append(" 项 ");
-            text.append("· 点按查看更新内容");
-            builder.setContentText(text.toString().trim());
+            builder.setContentTitle(title);
+            builder.setContentText(content);
             builder.setAutoCancel(true);
             builder.setWhen(System.currentTimeMillis());
             builder.setShowWhen(true);
@@ -635,6 +649,28 @@ public final class ConfigUpdater {
             int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0;
             PendingIntent pending = PendingIntent.getActivity(ctx, 0x7701, intent, flags);
             builder.setContentIntent(pending);
+            return builder;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " 构建通知失败: " + t.getClass().getSimpleName() + " " + t.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 发送系统通知（在微信进程内投递，通知卡片归属微信）。
+     * 失败（通知权限被关等）时静默返回 false，配置页仍有横幅提示。
+     */
+    private static boolean postNotification(Context ctx, int added, int updated, int removed) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return false;
+            StringBuilder text = new StringBuilder();
+            if (added > 0) text.append("新增 ").append(added).append(" 个版本 ");
+            if (updated > 0) text.append("变更 ").append(updated).append(" 项 ");
+            if (removed > 0) text.append("远端移除 ").append(removed).append(" 项 ");
+            text.append("· 点按查看更新内容");
+            Notification.Builder builder = buildNotification(ctx, "wxcode 配置有更新", text.toString().trim());
+            if (builder == null) return false;
             nm.notify(NOTIFICATION_ID, builder.build());
             return true;
         } catch (Throwable t) {
