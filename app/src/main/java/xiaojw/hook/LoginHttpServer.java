@@ -899,12 +899,9 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("📥 写入本地配置</button>");
         sb.append("<span id='applyHint' style='margin-left:10px;font-size:12px;color:#90a4ae'>检测到变化后点此应用，重启微信生效</span>");
         sb.append("</div>");
-        // 备用入口：纯文字链接。若按钮仍被浏览器广告过滤隐藏，这个链接几乎不会被拦。
+        // 备用入口：纯文字链接（地址栏直达 /do_update，不依赖脚本）。
         sb.append("<div style='margin-top:8px;font-size:13px'>");
-        sb.append("按钮不显示或点击无反应？用文字链接：<a href='javascript:void(0)' onclick='applyUpdate()'");
-        sb.append(" style='color:#27ae60;text-decoration:underline;font-weight:bold'>写入本地配置</a>");
-        sb.append("　<a href='javascript:void(0)' onclick='toggleUpdateDetail()' style='color:#546e7a;text-decoration:underline'>查看/收起明细</a>");
-        sb.append("<div style='margin-top:6px;font-size:13px'>按钮被拦截时可用直达链接：<a href='/do_update' style='color:#009688;text-decoration:underline;font-weight:bold'>一键检测并写入</a></div>");
+        sb.append("按钮被拦截时可用直达链接：<a href='/do_update' style='color:#009688;text-decoration:underline;font-weight:bold'>一键检测并写入</a>");
         sb.append("</div>");
         // 差异明细
         sb.append("<div id='updateDetail' style='display:none;margin-top:14px;border-top:1px dashed #cfd8dc;padding-top:12px'></div>");
