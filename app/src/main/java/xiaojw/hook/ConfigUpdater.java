@@ -102,6 +102,10 @@ public final class ConfigUpdater {
     private static final String KEY_AUTO_INTERVAL = "update_auto_interval_hours";
     /** 最近一次「尝试」检测的时间（成功失败都记），用于自动检测节流。 */
     private static final String KEY_LAST_CHECK_MS = "update_last_check_ms";
+    /** 本次微信启动时实际生效的配置摘要——用于识别「改完配置后是否已重启」。 */
+    private static final String KEY_ACTIVE_DIGEST = "update_active_config_digest";
+    /** 本次微信启动时记录生效配置的时间。 */
+    private static final String KEY_ACTIVE_AT = "update_active_config_at";
 
     private static final int NOTIFICATION_ID = 0x7702;
     private static final String CHANNEL_ID = "wxcode_config_update";
@@ -180,6 +184,7 @@ public final class ConfigUpdater {
             result.put("remoteUrl", REMOTE_CONFIG_URL);
             result.put("notified", notified);
             copyDiffInto(diff, result);
+            fillRestartState(ctx, currentJson, result);
         } catch (Throwable t) {
             String msg = describe(t);
             XposedBridge.log(TAG + " 配置更新检测失败: " + msg);
@@ -230,6 +235,7 @@ public final class ConfigUpdater {
             result.put("proxies", new JSONArray(java.util.Arrays.asList(PROXY_PREFIXES)));
             result.put("remoteUrl", REMOTE_CONFIG_URL);
             result.put("proxySource", PROXY_SOURCE_URL);
+            fillRestartState(ctx, currentJson, result);
             String error = prefs.getString(KEY_PENDING_ERROR, null);
             if (error != null && !error.isEmpty()) {
                 result.put("error", error);
@@ -260,6 +266,49 @@ public final class ConfigUpdater {
             }
         }
         return result;
+    }
+
+    /**
+     * 记录本次微信启动时实际生效的配置摘要。启动加载完配置后调用，
+     * 之后与该摘要不一致的当前配置即为「已修改但尚未重启生效」。
+     */
+    public static void markActive(Context ctx, String configJson) {
+        try {
+            if (configJson == null || configJson.isEmpty()) return;
+            String d = digest(new JSONObject(configJson));
+            sp(ctx).edit()
+                    .putString(KEY_ACTIVE_DIGEST, d)
+                    .putString(KEY_ACTIVE_AT, now())
+                    .apply();
+            XposedBridge.log(TAG + " 已记录本次启动生效配置 digest=" + shortDigest(d));
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " 记录生效配置摘要失败: " + describe(t));
+        }
+    }
+
+    /**
+     * 计算「配置是否已修改但微信未重启」：
+     * 当前配置摘要与本次启动时记录的生效摘要不一致即为需要重启。
+     * 结果写入 restartRequired / activeConfigAt（以及可选的两个摘要）。
+     */
+    private static void fillRestartState(Context ctx, String currentJson, JSONObject result) throws Exception {
+        SharedPreferences prefs = sp(ctx);
+        String active = prefs.getString(KEY_ACTIVE_DIGEST, "");
+        String current = "";
+        try {
+            if (currentJson != null && !currentJson.isEmpty()) {
+                current = digest(new JSONObject(currentJson));
+            }
+        } catch (Throwable ignored) {
+        }
+        boolean known = !active.isEmpty();
+        boolean changed = known && !current.isEmpty() && !active.equals(current);
+        result.put("restartRequired", changed);
+        if (known) {
+            result.put("activeConfigAt", prefs.getString(KEY_ACTIVE_AT, ""));
+            result.put("activeDigest", active);
+            if (!current.isEmpty()) result.put("currentDigest", current);
+        }
     }
 
     /**

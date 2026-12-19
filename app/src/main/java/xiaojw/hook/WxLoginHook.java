@@ -492,6 +492,8 @@ public class WxLoginHook implements IXposedHookLoadPackage {
                 } catch (Exception e) {
                     XposedBridge.log(TAG + " 版本配置加载失败: " + e.getMessage());
                 }
+                // 记录本次启动实际生效的配置摘要，用于页面识别「改配置后是否已重启」
+                ConfigUpdater.markActive(appContext, jsonString);
                 try {
                     ServerContext serverContext = buildServerContext();
                     httpServer = new LoginHttpServer(serverContext, httpPort, classLoader);

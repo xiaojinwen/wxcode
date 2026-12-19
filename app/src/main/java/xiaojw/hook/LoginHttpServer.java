@@ -180,7 +180,7 @@ public class LoginHttpServer extends NanoHTTPD {
                         ctx.methods.saveConfig(configStr);
                         JSONObject r = new JSONObject();
                         r.put("success", true);
-                        r.put("msg", "配置已保存");
+                        r.put("msg", "配置已保存，重启微信后生效");
                         return jsonResponse(Response.Status.OK, r.toString());
                     }
                     return jsonResponse(Response.Status.BAD_REQUEST, buildJsonError(-1, "缺少config参数"));
@@ -212,7 +212,7 @@ public class LoginHttpServer extends NanoHTTPD {
                         ctx.methods.saveConfig(rootCfg.toString());
                         JSONObject r = new JSONObject();
                         r.put("success", true);
-                        r.put("msg", "版本 " + version + " 配置已" + (rootCfg.has(version) ? "更新" : "新增"));
+                        r.put("msg", "版本 " + version + " 配置已" + (rootCfg.has(version) ? "更新" : "新增") + "，重启微信后生效");
                         return jsonResponse(Response.Status.OK, r.toString());
                     }
                     return jsonResponse(Response.Status.BAD_REQUEST, buildJsonError(-1, "缺少必要参数(version/j1/c)"));
@@ -226,7 +226,7 @@ public class LoginHttpServer extends NanoHTTPD {
                             ctx.methods.saveConfig(rootCfg.toString());
                             JSONObject r = new JSONObject();
                             r.put("success", true);
-                            r.put("msg", "版本 " + version + " 配置已删除");
+                            r.put("msg", "版本 " + version + " 配置已删除，重启微信后生效");
                             return jsonResponse(Response.Status.OK, r.toString());
                         }
                         return jsonResponse(Response.Status.BAD_REQUEST, buildJsonError(-1, "版本 " + version + " 不存在"));
@@ -846,7 +846,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("</script>");
         sb.append("<div class='footer'>");
         sb.append("© {SERVER_YEAR} wxcode 插件 v").append(ServerContext.PLUGIN_VERSION)
-                .append(" (ui9) | 服务器时间：{SERVER_TIME}");
+                .append(" | 服务器时间：{SERVER_TIME}");
         sb.append("</div>");
         sb.append("</div>");
         sb.append("</body>");
@@ -867,6 +867,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("<span id='updateMeta' style='color:#78909c;font-size:13px'></span>");
         sb.append("</div>");
         sb.append("<div id='updateSummary' style='margin-top:12px;font-size:14px;color:#37474f'></div>");
+        sb.append("<div id='restartBox' style='display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff3e0;border-left:4px solid #ff9800;color:#e65100;font-size:13px;line-height:1.6'></div>");
         // 按钮组：默认全部可见，由脚本按检测结果禁用/启用。
         // 不再用 display:none 隐藏——旧页面缓存或脚本异常都会让按钮凭空消失。
         sb.append("<div style='display:flex;gap:8px;margin-top:14px;flex-wrap:wrap'>");
@@ -933,6 +934,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("let uvLast=null;");
         sb.append("function uvSetBadge(text,bg,fg){const b=document.getElementById('updateBadge');b.textContent=text;b.style.background=bg||'#eceff1';b.style.color=fg||'#607d8b';}");
         sb.append("function uvFmtTime(t){return t?('上次检测：'+t):'尚未检测';}");
+        sb.append("function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}");
         sb.append("function uvRender(d,quiet){");
         sb.append("  uvLast=d;");
         sb.append("  if(d.error&&!d.hasPending){uvSetBadge('检测失败','#ffebee','#c62828');}");
@@ -954,6 +956,12 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("    sum+='<div style=\"color:#546e7a\">本地配置与远端一致（共 '+(d.remoteCount||0)+' 个版本），无需更新。</div>';");
         sb.append("  } else if(!d.error){sum+='<div style=\"color:#546e7a\">点击「立即检测」联网比对远端完整配置。</div>';}");
         sb.append("  document.getElementById('updateSummary').innerHTML=sum;");
+        sb.append("  const rb=document.getElementById('restartBox');");
+        sb.append("  if(rb){");
+        sb.append("    if(d.restartRequired){rb.style.display='block';rb.style.background='#fff3e0';rb.style.borderLeftColor='#ff9800';rb.style.color='#e65100';rb.innerHTML='⚠️ 配置已修改，<b>需重启微信后生效</b>'+(d.activeConfigAt?('（本次运行加载于 '+escHtml(d.activeConfigAt)+'）'):'')+'<br>重启微信后此提示会自动消失。';}");
+        sb.append("    else if(d.activeConfigAt){rb.style.display='block';rb.style.background='#e8f5e9';rb.style.borderLeftColor='#2e7d32';rb.style.color='#1b5e20';rb.innerHTML='✅ 当前配置已于 '+escHtml(d.activeConfigAt)+' 加载生效';}");
+        sb.append("    else{rb.style.display='none';}");
+        sb.append("  }");
         sb.append("  const canApply=!!(d.hasUpdate&&d.hasPending);");
         sb.append("  const btnApply=document.getElementById('btnApply');");
         sb.append("  if(btnApply){");
