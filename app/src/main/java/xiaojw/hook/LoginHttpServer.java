@@ -258,7 +258,7 @@ public class LoginHttpServer extends NanoHTTPD {
         // 这些接口都要读写 SharedPreferences / 发通知，缺少 Context 时直接给出可读错误
         boolean isUpdateApi = uri.equals("/check_update") || uri.equals("/update_state")
                 || uri.equals("/apply_update") || uri.equals("/dismiss_update")
-                || uri.equals("/update_settings") || uri.equals("/do_update");
+                || uri.equals("/update_settings") || uri.equals("/do_update") || uri.equals("/prompt_seen");
         if (isUpdateApi && ctx.appContext == null) {
             return jsonResponse(Response.Status.INTERNAL_ERROR,
                     buildJsonError(-500, "配置更新功能未初始化（Context 为空），请重启微信后重试"));
@@ -322,6 +322,18 @@ public class LoginHttpServer extends NanoHTTPD {
                     return jsonResponse(Response.Status.BAD_REQUEST, buildJsonError(-1, "没有待应用的配置，请先检测更新"));
                 }
                 return jsonResponse(Response.Status.OK, ctx.methods.applyRemoteConfig().toString());
+            } catch (Throwable t) {
+                return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
+            }
+        }
+
+        // /prompt_seen 接口：记录网页确认框已经主动弹过某份远端内容（同一内容只弹一次）
+        if (uri.equals("/prompt_seen")) {
+            try {
+                ConfigUpdater.markPrompted(ctx.appContext, param(iHTTPSession, "digest"));
+                JSONObject r = new JSONObject();
+                r.put("success", true);
+                return jsonResponse(Response.Status.OK, r.toString());
             } catch (Throwable t) {
                 return jsonResponse(Response.Status.INTERNAL_ERROR, buildJsonError(-500, t.getMessage()));
             }
@@ -834,7 +846,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("</script>");
         sb.append("<div class='footer'>");
         sb.append("© {SERVER_YEAR} wxcode 插件 v").append(ServerContext.PLUGIN_VERSION)
-                .append(" (ui7) | 服务器时间：{SERVER_TIME}");
+                .append(" (ui9) | 服务器时间：{SERVER_TIME}");
         sb.append("</div>");
         sb.append("</div>");
         sb.append("</body>");
@@ -892,14 +904,26 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("<span style='color:#90a4ae'>小时</span>");
         sb.append("</div>");
         sb.append("<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>");
+        sb.append("<span style='color:#90a4ae'>代理节点</span>");
+        sb.append("<select id='uvProxySelect' onchange='uvProxySelectChanged()' style='padding:6px 8px;border:1px solid #ddd;border-radius:6px;min-width:200px;box-sizing:border-box'>");
+        sb.append("<option value=''>直连优先（自动切换内置节点）</option>");
+        for (String p : ConfigUpdater.PROXY_PREFIXES) {
+            sb.append("<option value='").append(p).append("'>").append(p).append("</option>");
+        }
+        sb.append("<option value='__custom__'>✏️ 自定义输入…</option>");
+        sb.append("</select>");
+        sb.append("</div>");
+        sb.append("<div id='uvProxyCustomRow' style='display:none;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px'>");
         sb.append("<span style='color:#90a4ae'>自定义代理</span>");
-        sb.append("<input type='text' id='uvProxy' placeholder='留空则自动使用内置加速节点' style='flex:1;min-width:200px;padding:6px 8px;border:1px solid #ddd;border-radius:6px;box-sizing:border-box'>");
-        sb.append("<button onclick='saveUpdateSettings()' style='padding:6px 14px;font-size:13px;cursor:pointer;background:#7c4dff;color:#fff;border:none;border-radius:6px'>保存</button>");
+        sb.append("<input type='text' id='uvProxy' placeholder='例如 https://ghproxy.net' style='flex:1;min-width:200px;padding:6px 8px;border:1px solid #ddd;border-radius:6px;box-sizing:border-box'>");
+        sb.append("</div>");
+        sb.append("<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px'>");
+        sb.append("<button onclick='saveUpdateSettings()' style='padding:6px 14px;font-size:13px;cursor:pointer;background:#7c4dff;color:#fff;border:none;border-radius:6px'>保存设置</button>");
         sb.append("<span id='uvSaved' style='color:#2e7d32;font-size:13px'></span>");
         sb.append("</div>");
         sb.append("<div style='margin-top:8px;color:#90a4ae;font-size:12px;line-height:1.7'>");
-        sb.append("直连失败会自动切换 <a href='").append(ConfigUpdater.PROXY_SOURCE_URL).append("' target='_blank'>github.akams.cn</a> 提供的加速节点；");
-        sb.append("同一份配置内容只提醒一次，远端出现新版本才会再次提醒。<br>");
+        sb.append("代理节点来自 <a href='").append(ConfigUpdater.PROXY_SOURCE_URL).append("' target='_blank'>github.akams.cn</a>；直连优先，失败会自动按顺序切换内置节点。<br>");
+        sb.append("同一份配置内容只提醒一次并只主动弹窗一次，远端出现新版本才会再次提醒。<br>");
         sb.append("远端配置：<a href='").append(ConfigUpdater.REMOTE_CONFIG_URL).append("' target='_blank'>all_configs_domestic.json</a>");
         sb.append("</div>");
         sb.append("</div>");
@@ -925,7 +949,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("    if(updated)sum+='<span style=\"color:#ef6c00;font-weight:bold\">变更 '+updated+'</span> ';");
         sb.append("    if(removed)sum+='<span style=\"color:#c62828\">远端移除 '+removed+'</span> ';");
         sb.append("    sum+='，当前配置未变化 <b>'+(d.unchangedCount||0)+'</b> 个。</div>';");
-        sb.append("    sum+='<div style=\"margin-top:6px;color:#607d8b\">点「查看更新内容」逐条核对，确认无误再点「写入本地配置」；写入后需重启微信生效。</div>';");
+        sb.append("    sum+='<div style=\"margin-top:6px;color:#607d8b\">点「查看更新内容」逐条核对；检测到更新时会弹窗询问是否写入，也可用下方「一键检测并写入」，写入后需重启微信生效。</div>';");
         sb.append("  } else if(d.hasPending){");
         sb.append("    sum+='<div style=\"color:#546e7a\">本地配置与远端一致（共 '+(d.remoteCount||0)+' 个版本），无需更新。</div>';");
         sb.append("  } else if(!d.error){sum+='<div style=\"color:#546e7a\">点击「立即检测」联网比对远端完整配置。</div>';}");
@@ -949,7 +973,25 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("  document.getElementById('btnCheck').textContent='🔍 立即检测';");
         sb.append("  if(uvLast&&typeof uvLast.autoEnabled==='boolean'){document.getElementById('uvAuto').checked=uvLast.autoEnabled;}");
         sb.append("  if(uvLast&&uvLast.intervalHours){document.getElementById('uvInterval').value=uvLast.intervalHours;}");
-        sb.append("  document.getElementById('uvProxy').value=(uvLast&&uvLast.customProxy)?uvLast.customProxy:'';");
+        sb.append("  uvSyncProxyUi((uvLast&&uvLast.customProxy)?uvLast.customProxy:'');");
+        sb.append("}");
+        sb.append("function uvSyncProxyUi(value){");
+        sb.append("  const sel=document.getElementById('uvProxySelect');");
+        sb.append("  const row=document.getElementById('uvProxyCustomRow');");
+        sb.append("  const inp=document.getElementById('uvProxy');");
+        sb.append("  const custom=!!value;");
+        sb.append("  let matched=false;");
+        sb.append("  if(sel){for(let i=0;i<sel.options.length;i++){if(sel.options[i].value===value){matched=true;break;}}}");
+        sb.append("  if(inp){inp.value=custom?value:'';}");
+        sb.append("  if(row){row.style.display=(custom&&!matched)?'flex':'none';}");
+        sb.append("  if(sel){sel.value=custom?(matched?value:'__custom__'):'';}");
+        sb.append("}");
+        sb.append("function uvProxySelectChanged(){");
+        sb.append("  const sel=document.getElementById('uvProxySelect');");
+        sb.append("  const row=document.getElementById('uvProxyCustomRow');");
+        sb.append("  const inp=document.getElementById('uvProxy');");
+        sb.append("  if(sel&&sel.value==='__custom__'){if(row)row.style.display='flex';if(inp)inp.focus();}");
+        sb.append("  else{if(row)row.style.display='none';if(inp)inp.value='';}");
         sb.append("}");
         sb.append("function uvDetailHtml(d){");
         sb.append("  const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');");
@@ -1003,11 +1045,14 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("  catch(e){uvSetBadge('检测失败','#ffebee','#c62828');document.getElementById('updateSummary').innerHTML='<div style=\"color:#c62828\">❌ 请求失败：'+e+'</div>';btn.disabled=false;btn.textContent='🔍 立即检测';}");
         sb.append("}");
         sb.append("function uvAskApply(d){");
-        sb.append("  if(!(d&&d.hasUpdate&&d.hasPending))return;");
+        sb.append("  if(!(d&&d.hasUpdate&&d.hasPending&&d.needsPrompt))return;");
+        sb.append("  const digest=d.digest||'';");
+        sb.append("  const mark=()=>{if(digest){try{fetch('/prompt_seen?digest='+encodeURIComponent(digest));}catch(e){}}};");
         sb.append("  const a=(d.added||[]).length,u=(d.updated||[]).length,r=(d.removed||[]).length;");
         sb.append("  let msg='发现远端配置更新：新增 '+a+' 个版本，变更 '+u+' 个版本';");
         sb.append("  if(r)msg+='，远端移除 '+r+' 个版本';");
-        sb.append("  msg+='。\\n\\n是否现在写入本地配置？\\n点「确定」立即写入（重启微信后生效）；点「取消」先查看更新内容。';");
+        sb.append("  msg+='。\\n\\n是否现在写入本地配置？\\n点「确定」立即写入（重启微信后生效）；点「取消」先查看更新内容。\\n（同一版本只弹窗一次）';");
+        sb.append("  mark();");
         sb.append("  if(confirm(msg)){applyUpdate(true);}");
         sb.append("  else{const box=document.getElementById('updateDetail');if(box&&box.style.display==='none')toggleUpdateDetail();}");
         sb.append("}");
@@ -1017,7 +1062,7 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("  if(!skipConfirm&&!confirm('将用远端配置覆盖对应版本的本地配置（未涉及的版本保持原样）。\\n更新后需重启微信生效，确定继续？'))return;");
         sb.append("  if(btn){btn.setAttribute('aria-disabled','true');btn.style.opacity='0.6';btn.textContent='⏳ 应用中...';}");
         sb.append("  try{const r=await fetch('/apply_update');const d=await r.json();");
-        sb.append("    if(d.success){alert(d.msg||'更新完成');location.reload();}");
+        sb.append("    if(d.success){if(uvLast&&uvLast.digest){try{fetch('/prompt_seen?digest='+encodeURIComponent(uvLast.digest));}catch(e){}}alert(d.msg||'更新完成');location.reload();}");
         sb.append("    else{alert('更新失败：'+(d.error||d.msg||'未知错误'));if(btn){btn.setAttribute('aria-disabled','false');btn.style.opacity='1';btn.textContent='📥 写入本地配置';}}");
         sb.append("  }catch(e){alert('更新失败：'+e);if(btn){btn.setAttribute('aria-disabled','false');btn.style.opacity='1';btn.textContent='📥 写入本地配置';}}");
         sb.append("}");
@@ -1027,14 +1072,16 @@ public class LoginHttpServer extends NanoHTTPD {
         sb.append("async function saveUpdateSettings(){");
         sb.append("  const auto=document.getElementById('uvAuto').checked?1:0;");
         sb.append("  const iv=document.getElementById('uvInterval').value||6;");
-        sb.append("  const px=document.getElementById('uvProxy').value||'';");
+        sb.append("  const sel=document.getElementById('uvProxySelect');");
+        sb.append("  const custom=document.getElementById('uvProxy').value||'';");
+        sb.append("  const px=(sel&&sel.value==='__custom__')?custom.trim():(sel?sel.value:'');");
         sb.append("  const tip=document.getElementById('uvSaved');");
         sb.append("  try{const r=await fetch('/update_settings?auto='+auto+'&interval='+encodeURIComponent(iv)+'&proxy='+encodeURIComponent(px));const d=await r.json();");
         sb.append("    if(d.error){alert('保存失败：'+d.error);return;}");
         sb.append("    if(uvLast){uvLast.autoEnabled=d.autoEnabled;uvLast.intervalHours=d.intervalHours;uvLast.customProxy=d.customProxy;}");
         sb.append("    document.getElementById('uvAuto').checked=!!d.autoEnabled;");
         sb.append("    document.getElementById('uvInterval').value=d.intervalHours||6;");
-        sb.append("    document.getElementById('uvProxy').value=d.customProxy||'';");
+        sb.append("    uvSyncProxyUi(d.customProxy||'');");
         sb.append("    if(tip){tip.textContent='✅ 已保存';setTimeout(()=>{tip.textContent='';},2000);}");
         sb.append("  }catch(e){alert('保存失败：'+e);}");
         sb.append("}");

@@ -94,6 +94,8 @@ public final class ConfigUpdater {
     private static final String KEY_PENDING_ERROR = "update_pending_error";
     /** 已提醒过的内容摘要——保证同一份内容只提醒一次。 */
     private static final String KEY_NOTIFIED_DIGEST = "update_notified_digest";
+    /** 已主动弹过网页确认框的内容摘要——同一份内容只主动弹一次。 */
+    private static final String KEY_PROMPTED_DIGEST = "update_prompted_digest";
     /** 自动检测开关。 */
     private static final String KEY_AUTO_ENABLED = "update_auto_enabled";
     /** 自动检测间隔（小时）。 */
@@ -167,9 +169,11 @@ public final class ConfigUpdater {
                 }
             }
 
+            String promptedDigest = sp(ctx).getString(KEY_PROMPTED_DIGEST, "");
             result.put("success", true);
             result.put("hasPending", true);
             result.put("hasUpdate", hasUpdate);
+            result.put("needsPrompt", hasUpdate && !digest.equals(promptedDigest));
             result.put("digest", digest);
             result.put("checkedAt", checkedAt);
             result.put("channel", channel);
@@ -223,6 +227,7 @@ public final class ConfigUpdater {
             result.put("autoEnabled", prefs.getBoolean(KEY_AUTO_ENABLED, true));
             result.put("intervalHours", prefs.getInt(KEY_AUTO_INTERVAL, 6));
             result.put("customProxy", prefs.getString(KEY_CUSTOM_PROXY, ""));
+            result.put("proxies", new JSONArray(java.util.Arrays.asList(PROXY_PREFIXES)));
             result.put("remoteUrl", REMOTE_CONFIG_URL);
             result.put("proxySource", PROXY_SOURCE_URL);
             String error = prefs.getString(KEY_PENDING_ERROR, null);
@@ -232,14 +237,18 @@ public final class ConfigUpdater {
             if (pending == null || pending.isEmpty()) {
                 result.put("hasPending", false);
                 result.put("hasUpdate", false);
+                result.put("needsPrompt", false);
                 return result;
             }
             JSONObject remote = new JSONObject(pending);
             JSONObject current = new JSONObject(currentJson == null || currentJson.isEmpty() ? "{}" : currentJson);
             JSONObject diff = diff(current, remote);
+            String pendingDigest = prefs.getString(KEY_PENDING_DIGEST, digest(remote));
             result.put("hasPending", true);
             result.put("hasUpdate", diff.optBoolean("hasUpdate", false));
-            result.put("digest", prefs.getString(KEY_PENDING_DIGEST, digest(remote)));
+            result.put("needsPrompt", diff.optBoolean("hasUpdate", false)
+                    && !pendingDigest.equals(prefs.getString(KEY_PROMPTED_DIGEST, "")));
+            result.put("digest", pendingDigest);
             result.put("checkedAt", prefs.getString(KEY_PENDING_AT, ""));
             result.put("channel", prefs.getString(KEY_PENDING_CHANNEL, ""));
             copyDiffInto(diff, result);
@@ -270,15 +279,33 @@ public final class ConfigUpdater {
     public static void markApplied(Context ctx) {
         String digest = sp(ctx).getString(KEY_PENDING_DIGEST, "");
         if (!digest.isEmpty()) {
-            sp(ctx).edit().putString(KEY_NOTIFIED_DIGEST, digest).apply();
+            sp(ctx).edit()
+                    .putString(KEY_NOTIFIED_DIGEST, digest)
+                    .putString(KEY_PROMPTED_DIGEST, digest)
+                    .apply();
         }
     }
 
-    /** 忽略本次提醒：把当前暂存内容记为「已提醒」，不再弹通知。 */
+    /** 忽略本次提醒：把当前暂存内容记为「已提醒」「已弹窗」，不再通知/弹窗。 */
     public static void dismiss(Context ctx) {
         String digest = sp(ctx).getString(KEY_PENDING_DIGEST, "");
         if (!digest.isEmpty()) {
-            sp(ctx).edit().putString(KEY_NOTIFIED_DIGEST, digest).apply();
+            sp(ctx).edit()
+                    .putString(KEY_NOTIFIED_DIGEST, digest)
+                    .putString(KEY_PROMPTED_DIGEST, digest)
+                    .apply();
+        }
+    }
+
+    /**
+     * 标记某个远端内容摘要的网页确认框已经弹过，同一份内容不再主动弹窗。
+     * digest 为空时使用最近一次暂存的摘要。
+     */
+    public static void markPrompted(Context ctx, String digest) {
+        String d = (digest == null || digest.isEmpty())
+                ? sp(ctx).getString(KEY_PENDING_DIGEST, "") : digest;
+        if (d != null && !d.isEmpty()) {
+            sp(ctx).edit().putString(KEY_PROMPTED_DIGEST, d).apply();
         }
     }
 
