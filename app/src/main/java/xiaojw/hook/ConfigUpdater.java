@@ -111,9 +111,7 @@ public final class ConfigUpdater {
     private static final String CHANNEL_ID = "wxcode_config_update";
     private static final String CHANNEL_NAME = "配置更新提醒";
 
-    /** 单次拉取的总时间预算，避免 HTTP 请求线程被代理拖死。 */
-    private static final long FETCH_BUDGET_MS = 20000L;
-    /** 单个通道的读取超时上限。 */
+    /** 单个通道的连接/读取超时上限。 */
     private static final int ATTEMPT_TIMEOUT_MS = 6000;
 
     private ConfigUpdater() {
@@ -382,7 +380,10 @@ public final class ConfigUpdater {
 
     /**
      * 按「自定义代理 → 上次成功通道 → 直连 → 内置代理」的顺序拉取远端配置。
-     * 每个通道都有超时，整体受 {@link #FETCH_BUDGET_MS} 约束。
+     *
+     * <p>超时按通道数计算：每个通道最多 {@link #ATTEMPT_TIMEOUT_MS} 毫秒，
+     * 总预算 = 通道数 × 单通道超时。自定义代理本身也是候选通道之一，
+     * 因此配置了自定义代理时会自然多出对应的时间。
      */
     public static String fetchRemote(Context ctx) throws Exception {
         SharedPreferences prefs = sp(ctx);
@@ -401,16 +402,24 @@ public final class ConfigUpdater {
             candidates.add(p);
         }
 
-        long deadline = System.currentTimeMillis() + FETCH_BUDGET_MS;
+        // 总超时 = 通道数 × 单通道超时（含自定义代理通道）
+        long totalBudget = (long) candidates.size() * ATTEMPT_TIMEOUT_MS;
+        long deadline = System.currentTimeMillis() + totalBudget;
+        XposedBridge.log(TAG + " 远端配置拉取：通道数=" + candidates.size()
+                + " 单通道超时=" + ATTEMPT_TIMEOUT_MS + "ms 总预算=" + totalBudget + "ms");
         List<String> errors = new ArrayList<>();
         int attempts = 0;
+        int index = 0;
         for (String channel : candidates) {
+            index++;
             long remaining = deadline - System.currentTimeMillis();
-            if (remaining < 1500) {
+            if (remaining < 500) {
                 errors.add("总超时");
                 break;
             }
-            int timeout = (int) Math.min(ATTEMPT_TIMEOUT_MS, remaining);
+            // 每个通道独立分配单通道超时；预算按剩余通道数兜底
+            long remainingChannels = candidates.size() - index + 1L;
+            int timeout = (int) Math.min(ATTEMPT_TIMEOUT_MS, Math.min(remaining, remainingChannels * ATTEMPT_TIMEOUT_MS));
             String url = "direct".equals(channel) ? REMOTE_CONFIG_URL : channel + "/" + REMOTE_CONFIG_URL;
             try {
                 String body = httpGet(url, timeout);
@@ -440,7 +449,7 @@ public final class ConfigUpdater {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(Math.min(timeoutMs, 5000));
+            conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestMethod("GET");
