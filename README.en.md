@@ -150,7 +150,11 @@ This project is for educational and research purposes only. By using this projec
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
+
+It keeps the full permissive MIT grant (free use, modification, distribution, and commercial use) while expressly excluding Anthropic, PBC, its affiliates, anyone acting on its behalf, and its crawlers, training and evaluation pipelines (including Claude and Claude Code) — no rights are granted to those parties.
+
+> Note: because it excludes a specific party, this is a **source-available** license rather than an OSI-approved open source license.
 
 See the `LICENSE` file in the project root for the full license text.
 
